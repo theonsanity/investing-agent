@@ -30,6 +30,7 @@ class FakeMarket:
     def __init__(self) -> None:
         self.closes: dict[str, dict[date, Decimal]] = {}
         self.earnings: dict[str, list[date]] = {}
+        self.sectors: dict[str, str] = {}
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
         self.closes[isin] = {date.fromisoformat(d): Decimal(p) for d, p in closes.items()}
@@ -39,6 +40,9 @@ class FakeMarket:
 
     def earnings_dates(self, isin: str) -> list[date]:
         return self.earnings.get(isin, [])
+
+    def sector(self, isin: str) -> str | None:
+        return self.sectors.get(isin)
 
 
 @pytest.fixture

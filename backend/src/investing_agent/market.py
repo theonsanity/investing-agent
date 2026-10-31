@@ -19,6 +19,10 @@ class MarketData(Protocol):
         """Past report dates, as far back as the source goes."""
         ...
 
+    def sector(self, isin: str) -> str | None:
+        """Sector name for a single stock; None if unknown."""
+        ...
+
 
 def close_on_or_before(closes: dict[date, Decimal], day: date,
                        max_age: timedelta = timedelta(days=7)) -> Decimal | None:

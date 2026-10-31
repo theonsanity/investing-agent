@@ -31,6 +31,7 @@ class YahooMarket:
         self._ticker_cache: dict[str, tuple[str, ...]] = {}
         self._history_cache: dict[str, dict[date, Decimal]] = {}
         self._earnings_cache: dict[str, list[date]] = {}
+        self._sector_cache: dict[str, str] = {}
         self._fx: dict[date, Decimal] = {}
 
     def _tickers(self, isin: str) -> tuple[str, ...]:
@@ -112,3 +113,15 @@ class YahooMarket:
                     self._earnings_cache[isin] = sorted({ts.date() for ts in frame.index})
                     break
         return self._earnings_cache.get(isin, [])
+
+    def sector(self, isin: str) -> str | None:
+        if isin not in self._sector_cache:
+            for ticker in self._tickers(isin)[::-1]:
+                try:
+                    found = yf.Ticker(ticker).info.get("sector")
+                except Exception:  # noqa: BLE001 - Yahoo has no profile for many listings
+                    continue
+                if found:
+                    self._sector_cache[isin] = str(found)
+                    break
+        return self._sector_cache.get(isin)

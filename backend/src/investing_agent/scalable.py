@@ -134,3 +134,33 @@ def _corporate_actions(rows: list[BrokerRow], names: dict[str, str]) -> list[Tra
             events += [Transaction.adjustment(on, isin, asset_class(isin, names[isin]), delta)
                        for isin, delta in moved.items()]
     return events
+
+
+@dataclass(frozen=True)
+class Holding:
+    isin: str
+    name: str
+    quantity: Decimal
+    asset: AssetClass
+
+
+def without_round_trip_transfers(rows: list[BrokerRow]) -> list[BrokerRow]:
+    """Drop custody transfers that net to zero per ISIN (out of one bank, into the next),
+    so the days in between don't look like the position was closed and reopened."""
+    net: dict[str, Decimal] = {}
+    for row in rows:
+        if row.type == "Security transfer":
+            net[row.isin] = net.get(row.isin, Decimal(0)) + row.shares
+    return [r for r in rows if not (r.type == "Security transfer" and net[r.isin] == 0)]
+
+
+def holdings(rows: list[BrokerRow], on: date = date.max) -> list[Holding]:
+    """Open positions on `on`, from buys, sells, transfers and corporate actions."""
+    quantity: dict[str, Decimal] = {}
+    names: dict[str, str] = {}
+    for row in without_round_trip_transfers(rows):
+        if row.type in POSITION_TYPES and row.on <= on:
+            quantity[row.isin] = quantity.get(row.isin, Decimal(0)) + row.share_change
+        names[row.isin] = row.name
+    return [Holding(isin, names[isin], q, asset_class(isin, names[isin]))
+            for isin, q in sorted(quantity.items()) if q > 0]

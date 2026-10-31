@@ -8,11 +8,11 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import audit, scalable, tax
+from investing_agent import audit, plan, risk, scalable, tax
 from investing_agent.market import MarketData
 from investing_agent.store import broker_rows, settings
 
@@ -21,6 +21,19 @@ from investing_agent.store import broker_rows, settings
 class Settings(BaseModel):
     sparerpauschbetrag: Decimal = Field(default=tax.SPARERPAUSCHBETRAG, ge=0)
     benchmark_isin: str = "IE00B4L5Y983"  # iShares Core MSCI World
+    position_limit: Decimal = Field(default=Decimal(10), gt=0, le=100)  # % per single stock
+    sector_limit: Decimal = Field(default=Decimal(35), gt=0, le=100)  # % per sector
+    thesis_check: Decimal = Field(default=Decimal(20), gt=0, le=100)  # % below a stock's peak
+    drawdown_warning: Decimal = Field(default=Decimal(15), gt=0, le=100)  # % below peak
+    drawdown_limit: Decimal = Field(default=Decimal(25), gt=0, le=100)  # % below peak
+
+    def limits(self) -> risk.Limits:
+        return risk.Limits(self.position_limit, self.sector_limit, self.thesis_check,
+                           self.drawdown_warning, self.drawdown_limit)
+
+
+def _money(value: Decimal | None) -> str | None:
+    return None if value is None else f"{value:.2f}"
 
 
 def _percent(value: Decimal | None) -> str | None:
@@ -55,13 +68,8 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
 
     @app.get("/holdings")
     def holdings() -> list[dict[str, str]]:
-        quantity: dict[str, Decimal] = {}
-        names: dict[str, str] = {}
-        for row in load_rows(broker_rows.c.type.in_(scalable.POSITION_TYPES)):
-            quantity[row.isin] = quantity.get(row.isin, Decimal(0)) + row.share_change
-            names[row.isin] = row.name
-        return [{"isin": isin, "name": names[isin], "quantity": str(q.normalize())}
-                for isin, q in sorted(quantity.items()) if q > 0]
+        return [{"isin": h.isin, "name": h.name, "quantity": str(h.quantity.normalize())}
+                for h in scalable.holdings(load_rows())]
 
     def load_settings() -> Settings:
         with engine.connect() as db:
@@ -106,6 +114,38 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
                         "benchmark_after_90_days": _percent(t.benchmark_after_90_days),
                         "edge": _percent(t.edge)}
                        for t in trades],
+        }
+
+    @app.get("/risk")
+    def risk_view(as_of: date | None = None) -> dict[str, Any]:
+        view = risk.assess(load_rows(), market, load_settings().limits(), as_of or date.today())
+        return {
+            "total_value": _money(view.total_value),
+            "positions": [{"isin": p.isin, "name": p.name, "asset": p.asset.value,
+                           "quantity": str(p.quantity.normalize()), "value": _money(p.value),
+                           "weight": _percent(p.weight)} for p in view.positions],
+            "sectors": [{"sector": s, "weight": _percent(w)} for s, w in view.sectors],
+            "drawdown": _percent(view.drawdown),
+            "defensive": view.defensive,
+            "warnings": [{"kind": w.kind, "subject": w.subject, "value": _percent(w.value),
+                          "limit": _percent(w.limit)} for w in view.warnings],
+        }
+
+    @app.get("/plan")
+    def monthly_plan(amount: Decimal = Query(gt=0), as_of: date | None = None) -> dict[str, Any]:
+        today = as_of or date.today()
+        current = load_settings()
+        rows = load_rows()
+        view = risk.assess(rows, market, current.limits(), today)
+        result = plan.monthly(amount, view, rows, current.position_limit,
+                              current.sparerpauschbetrag, current.benchmark_isin, today)
+        return {
+            "etf": _money(result.etf), "stocks": _money(result.stocks),
+            "etf_target": result.etf_target, "eligible_stocks": result.eligible_stocks,
+            "trims": [{"name": t.name, "shares": str(t.shares.normalize()),
+                       "proceeds": _money(t.proceeds), "tax_due": _money(t.tax_due),
+                       "net_proceeds": _money(t.net_proceeds)} for t in result.trims],
+            "reasons": result.reasons,
         }
 
     return app
