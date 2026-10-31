@@ -17,7 +17,6 @@ import * as s3 from 'aws-cdk-lib/aws-s3'
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment'
 import * as scheduler from 'aws-cdk-lib/aws-scheduler'
 import * as targets from 'aws-cdk-lib/aws-scheduler-targets'
-import * as ses from 'aws-cdk-lib/aws-ses'
 
 export interface InvestingAgentProps extends StackProps {
   alertEmail: string
@@ -86,11 +85,11 @@ export class InvestingAgentStack extends Stack {
       ALERT_EMAIL_TO: props.alertEmail,
     })
 
-    // Email: the address verifies itself through a link AWS sends to it.
-    const identity = new ses.EmailIdentity(this, 'AlertEmail', { identity: ses.Identity.email(props.alertEmail) })
+    // Email: the SES identity already exists and is verified in this account (created outside
+    // this stack), so it is referenced, not created.
     jobs.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ses:SendEmail'],
-      resources: [`arn:aws:ses:${this.region}:${this.account}:identity/${identity.emailIdentityName}`],
+      resources: [`arn:aws:ses:${this.region}:${this.account}:identity/${props.alertEmail}`],
     }))
 
     // Schedules, Berlin time: after the US close on trading days, and a weekly full refresh.

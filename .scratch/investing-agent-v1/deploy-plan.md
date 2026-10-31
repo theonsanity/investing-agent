@@ -1,6 +1,8 @@
 # Deployment plan: AWS account 891377052501 (eu-central-1)
 
-Status: in progress — account 891377052501 confirmed by the user on 2026-11-01; B–E use the recommendations unless changed
+Status: deployed 2026-11-01 — https://d12ghawc7agp60.cloudfront.net/ (stack InvestingAgent, user pool eu-central-1_RTOj6nWjC)
+
+Deploy notes: the SES identity for the alert address already existed and is referenced, not created; the Data API caps statements at 65,536 characters, so price rows are written in batches of 250. Smoke test passed: jobs Lambda ran refresh-market and price-alerts through the Data API; the API answers 401 without a token.
 
 ## 1. What I found (read-only checks, 2026-10-31)
 

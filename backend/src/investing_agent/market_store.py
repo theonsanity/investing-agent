@@ -14,6 +14,7 @@ from investing_agent.market import MarketData
 from investing_agent.store import market_closes, market_info
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
+BATCH = 250  # rows per insert: the RDS Data API caps a statement at 65,536 characters
 
 
 class StoredMarket:
@@ -59,9 +60,9 @@ class StoredMarket:
         earnings = ",".join(d.isoformat() for d in self.source.earnings_dates(isin))
         sector = self.source.sector(isin)
         with self.engine.begin() as db:
-            if closes:
-                rows = [{"isin": isin, "on": on, "close": close} for on, close in closes.items()]
-                statement = insert(market_closes).values(rows)
+            rows = [{"isin": isin, "on": on, "close": close} for on, close in closes.items()]
+            for start_at in range(0, len(rows), BATCH):
+                statement = insert(market_closes).values(rows[start_at:start_at + BATCH])
                 db.execute(statement.on_conflict_do_update(
                     index_elements=["isin", "on"], set_={"close": statement.excluded.close}))
             values = {"isin": isin, "sector": sector, "earnings": earnings}
