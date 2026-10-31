@@ -24,3 +24,21 @@ settings = sa.Table(
     sa.Column("key", sa.Text, primary_key=True),
     sa.Column("value", sa.Text, nullable=False),
 )
+
+alert_steps = sa.Table(
+    "alert_steps", metadata,  # last ±threshold step alerted per holding (0 = back in range)
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("step", sa.Integer, nullable=False),
+)
+
+alert_thresholds = sa.Table(
+    "alert_thresholds", metadata,  # per-stock alert step in %, overriding the default
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("step", sa.Numeric, nullable=False),
+)
+
+uploads = sa.Table(
+    "uploads", metadata,  # when each broker export was uploaded, for the staleness warning
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("at", sa.DateTime, nullable=False),
+)

@@ -269,3 +269,14 @@ def simulate_sale(transactions: Sequence[Transaction], isin: str, quantity: Deci
     after = assess([*history, sale], allowance).year(on.year).tax_due
     tax_due = after - before
     return SaleSimulation(_cents(gain), tax_due, _cents(quantity * price - fee - tax_due))
+
+
+def average_cost(transactions: Sequence[Transaction]) -> dict[str, Decimal]:
+    """Average buy price per share (fees included) of the shares held now, per ISIN."""
+    lots = _ledger(transactions).lots
+    result = {}
+    for isin, held in lots.items():
+        quantity = sum((lot.quantity for lot in held), Decimal(0))
+        if quantity > 0:
+            result[isin] = sum((lot.cost for lot in held), Decimal(0)) / quantity
+    return result

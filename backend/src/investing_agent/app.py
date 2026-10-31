@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import audit, plan, risk, scalable, tax
+from investing_agent import alerts, audit, plan, risk, scalable, tax
+from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
-from investing_agent.store import broker_rows, settings
+from investing_agent.store import alert_steps, alert_thresholds, broker_rows, settings, uploads
 
 
 
@@ -26,10 +28,24 @@ class Settings(BaseModel):
     thesis_check: Decimal = Field(default=Decimal(20), gt=0, le=100)  # % below a stock's peak
     drawdown_warning: Decimal = Field(default=Decimal(15), gt=0, le=100)  # % below peak
     drawdown_limit: Decimal = Field(default=Decimal(25), gt=0, le=100)  # % below peak
+    alert_step: Decimal = Field(default=Decimal(10), gt=0, le=100)  # % per price alert
+    alert_reference: Literal["buy_price", "previous_close"] = "buy_price"
 
     def limits(self) -> risk.Limits:
         return risk.Limits(self.position_limit, self.sector_limit, self.thesis_check,
                            self.drawdown_warning, self.drawdown_limit)
+
+
+STALE_AFTER = timedelta(days=7)
+
+
+class AlertStep(BaseModel):
+    step: Decimal = Field(gt=0, le=100)  # % from the buy price per alert
+
+
+def _shares(quantity: Decimal) -> str:
+    """10 → "10", 4.500 → "4.5" (plain normalize() would print 1E+1)."""
+    return f"{quantity.normalize():f}"
 
 
 def _money(value: Decimal | None) -> str | None:
@@ -40,7 +56,8 @@ def _percent(value: Decimal | None) -> str | None:
     return None if value is None else f"{value:.1f}"
 
 
-def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
+def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogSender(),
+               clock: Callable[[], datetime] = datetime.now) -> FastAPI:
     app = FastAPI(title="Investing Agent")
 
     def load_rows(*where: sa.ColumnElement[bool]) -> list[scalable.BrokerRow]:
@@ -57,6 +74,7 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
             raise HTTPException(400, str(error)) from error
         new = 0
         with engine.begin() as db:
+            db.execute(insert(uploads).values(at=clock()))
             for row in parsed.rows:
                 inserted = db.execute(insert(broker_rows).values(**dataclasses.asdict(row))
                                       .on_conflict_do_nothing(index_elements=["reference"])
@@ -68,7 +86,7 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
 
     @app.get("/holdings")
     def holdings() -> list[dict[str, str]]:
-        return [{"isin": h.isin, "name": h.name, "quantity": str(h.quantity.normalize())}
+        return [{"isin": h.isin, "name": h.name, "quantity": _shares(h.quantity)}
                 for h in scalable.holdings(load_rows())]
 
     def load_settings() -> Settings:
@@ -122,7 +140,7 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
         return {
             "total_value": _money(view.total_value),
             "positions": [{"isin": p.isin, "name": p.name, "asset": p.asset.value,
-                           "quantity": str(p.quantity.normalize()), "value": _money(p.value),
+                           "quantity": _shares(p.quantity), "value": _money(p.value),
                            "weight": _percent(p.weight)} for p in view.positions],
             "sectors": [{"sector": s, "weight": _percent(w)} for s, w in view.sectors],
             "drawdown": _percent(view.drawdown),
@@ -142,10 +160,59 @@ def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
         return {
             "etf": _money(result.etf), "stocks": _money(result.stocks),
             "etf_target": result.etf_target, "eligible_stocks": result.eligible_stocks,
-            "trims": [{"name": t.name, "shares": str(t.shares.normalize()),
+            "trims": [{"name": t.name, "shares": _shares(t.shares),
                        "proceeds": _money(t.proceeds), "tax_due": _money(t.tax_due),
                        "net_proceeds": _money(t.net_proceeds)} for t in result.trims],
             "reasons": result.reasons,
         }
+
+    def last_upload() -> datetime | None:
+        with engine.connect() as db:
+            at: datetime | None = db.execute(sa.select(sa.func.max(uploads.c.at))).scalar()
+        return at
+
+    @app.get("/status")
+    def status() -> dict[str, Any]:
+        at = last_upload()
+        return {"last_upload": at.isoformat() if at else None,
+                "stale": at is None or clock() - at > STALE_AFTER}
+
+    @app.put("/alerts/{isin}")
+    def set_alert_step(isin: str, body: AlertStep) -> AlertStep:
+        with engine.begin() as db:
+            db.execute(insert(alert_thresholds).values(isin=isin, step=body.step)
+                       .on_conflict_do_update(index_elements=["isin"], set_={"step": body.step}))
+        return body
+
+    @app.post("/jobs/price-alerts")
+    def price_alerts() -> dict[str, Any]:
+        """Daily job (scheduler): email holdings that moved another step from the buy price."""
+        with engine.connect() as db:
+            last = {isin: step for isin, step in db.execute(
+                sa.select(alert_steps.c.isin, alert_steps.c.step))}
+            thresholds = {isin: step for isin, step in db.execute(
+                sa.select(alert_thresholds.c.isin, alert_thresholds.c.step))}
+        current = load_settings()
+        try:
+            found, steps = alerts.check(load_rows(), market, last, thresholds,
+                                        current.alert_step, current.alert_reference,
+                                        clock().date())
+        except ValueError as error:  # e.g. a sell without its buy in the imported history
+            raise HTTPException(422, str(error)) from error
+        uploaded = last_upload()
+        note = ""
+        if uploaded and clock() - uploaded > STALE_AFTER:
+            days = (clock().date() - uploaded.date()).days
+            note = (f"\n\nNote: Holdings last updated {days} days ago. "
+                    "Upload a fresh Scalable export if you traded since.")
+        for email in alerts.emails(found, note):
+            mailer.send(email)
+        with engine.begin() as db:
+            # Positions sold since the last run start afresh if bought again.
+            db.execute(sa.delete(alert_steps).where(alert_steps.c.isin.not_in(list(steps))))
+            for isin, step in steps.items():
+                db.execute(insert(alert_steps).values(isin=isin, step=step)
+                           .on_conflict_do_update(index_elements=["isin"], set_={"step": step}))
+        return {"sent": [a.email.subject for a in found]}
 
     return app

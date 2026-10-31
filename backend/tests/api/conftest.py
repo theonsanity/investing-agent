@@ -5,7 +5,7 @@ Real Postgres (embedded via pgserver, no Docker needed); external services faked
 
 import tempfile
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pgserver
@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
+from investing_agent.mail import Email
 from investing_agent.store import metadata
 
 
@@ -45,16 +46,44 @@ class FakeMarket:
         return self.sectors.get(isin)
 
 
+class Outbox:
+    """Records emails instead of sending them."""
+
+    def __init__(self) -> None:
+        self.sent: list[Email] = []
+
+    def send(self, email: Email) -> None:
+        self.sent.append(email)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = datetime(2025, 6, 3, 18, 0)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
 @pytest.fixture
 def market() -> FakeMarket:
     return FakeMarket()
 
 
 @pytest.fixture
-def client(engine: sa.Engine, market: FakeMarket) -> TestClient:
+def outbox() -> Outbox:
+    return Outbox()
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market))
+    return TestClient(create_app(engine, market, outbox, clock))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"
