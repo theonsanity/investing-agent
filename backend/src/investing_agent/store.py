@@ -42,3 +42,17 @@ uploads = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("at", sa.DateTime, nullable=False),
 )
+
+market_closes = sa.Table(
+    "market_closes", metadata,  # daily closes in EUR, split-adjusted as the source gives them
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("on", sa.Date, primary_key=True),
+    sa.Column("close", sa.Numeric, nullable=False),
+)
+
+market_info = sa.Table(
+    "market_info", metadata,  # one row per instrument once its data has been fetched
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("sector", sa.Text, nullable=True),
+    sa.Column("earnings", sa.Text, nullable=False),  # ISO dates, comma-separated
+)

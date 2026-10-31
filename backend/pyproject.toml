@@ -8,11 +8,14 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "boto3>=1.43.123",
     "fastapi>=0.162.0",
+    "mangum>=0.22.0",
     "psycopg[binary]>=3.3.6",
     "python-multipart>=0.0.33",
     "requests>=2.34.2",
     "sqlalchemy>=2.1.6",
+    "sqlalchemy-aurora-data-api>=0.5.0",
     "uvicorn>=0.54.0",
     "yfinance>=1.7.0",
 ]

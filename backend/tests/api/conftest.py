@@ -32,11 +32,13 @@ class FakeMarket:
         self.closes: dict[str, dict[date, Decimal]] = {}
         self.earnings: dict[str, list[date]] = {}
         self.sectors: dict[str, str] = {}
+        self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
         self.closes[isin] = {date.fromisoformat(d): Decimal(p) for d, p in closes.items()}
 
     def daily_closes(self, isin: str, start: date, end: date) -> dict[date, Decimal]:
+        self.price_requests += 1
         return {d: p for d, p in self.closes.get(isin, {}).items() if start <= d <= end}
 
     def earnings_dates(self, isin: str) -> list[date]:

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import { authEnabled, authHeader, signIn, signOut } from './auth'
 import { daysAgo, longDate, shortDateTime } from './format'
 import { useLoad } from './useLoad'
 import Overview from './screens/Overview'
@@ -24,7 +25,46 @@ const fromHash = (): ScreenId => {
   return id in SCREENS ? (id as ScreenId) : 'overview'
 }
 
+function SignIn() {
+  return (
+    <main>
+      <article className="lead" style={{ marginTop: 48 }}>
+        <div>
+          <h2 className="headline">Sign in to see tonight's portfolio</h2>
+          <p className="deck">Your holdings, tax and warnings are private. Sign in with your account and authenticator code.</p>
+          <p><button className="button" onClick={() => signIn()}>Sign in</button></p>
+        </div>
+      </article>
+    </main>
+  )
+}
+
 export default function App() {
+  const [session, setSession] = useState<'checking' | 'in' | 'out'>('checking')
+  const [canSignOut, setCanSignOut] = useState(false)
+  useEffect(() => {
+    authHeader().then((header) => setSession(header ? 'in' : 'out'))
+    authEnabled().then(setCanSignOut)
+  }, [])
+  if (session === 'checking') return null
+  if (session === 'out') return <><Masthead /><SignIn /></>
+  return <Signed canSignOut={canSignOut} />
+}
+
+function Masthead({ children }: { children?: React.ReactNode }) {
+  return (
+    <header className="masthead">
+      <div className="masthead-inner">
+        <h1 className="title">Investing Agent</h1>
+        <span />
+        <p className="edition">{longDate(new Date().toISOString())}</p>
+      </div>
+      {children}
+    </header>
+  )
+}
+
+function Signed({ canSignOut }: { canSignOut: boolean }) {
   const [screen, setScreen] = useState<ScreenId>(fromHash)
   const status = useLoad(api.status)
 
@@ -50,6 +90,7 @@ export default function App() {
                 {upload ? `${daysAgo(upload)} days old, upload a fresh export` : 'no export uploaded yet'}
               </a></>
             ) : null}
+            {canSignOut ? <> · <button className="link-button" onClick={() => signOut()}>Sign out</button></> : null}
           </p>
         </div>
         <nav className="sections" aria-label="Sections">

@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from investing_agent import alerts, audit, plan, risk, scalable, tax
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
+from investing_agent.market_store import StoredMarket
 from investing_agent.store import alert_steps, alert_thresholds, broker_rows, settings, uploads
 
 
@@ -56,9 +57,11 @@ def _percent(value: Decimal | None) -> str | None:
     return None if value is None else f"{value:.1f}"
 
 
-def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogSender(),
+def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogSender(),
                clock: Callable[[], datetime] = datetime.now) -> FastAPI:
+    """`source` is where market data comes from; screens read it from Postgres only."""
     app = FastAPI(title="Investing Agent")
+    market = StoredMarket(engine, source)
 
     def load_rows(*where: sa.ColumnElement[bool]) -> list[scalable.BrokerRow]:
         with engine.connect() as db:
@@ -199,9 +202,20 @@ def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogS
                        .on_conflict_do_update(index_elements=["isin"], set_={"step": body.step}))
         return body
 
+    @app.post("/jobs/refresh-market")
+    def refresh_market() -> dict[str, Any]:
+        """Nightly job (scheduler): bring stored prices, earnings dates and sectors up to date
+        for every instrument ever traded, plus the benchmark."""
+        isins = {row.isin for row in load_rows(broker_rows.c.isin != "")}
+        isins.add(load_settings().benchmark_isin)
+        market.refresh(isins)
+        return {"refreshed": len(isins)}
+
     @app.post("/jobs/price-alerts")
     def price_alerts() -> dict[str, Any]:
-        """Daily job (scheduler): email holdings that moved another step from the buy price."""
+        """Daily job (scheduler): email holdings that moved another step from the buy price.
+        Refreshes the held instruments' prices first."""
+        market.refresh(h.isin for h in scalable.holdings(load_rows(), clock().date()))
         with engine.connect() as db:
             last = {isin: step for isin, step in db.execute(
                 sa.select(alert_steps.c.isin, alert_steps.c.step))}
@@ -230,4 +244,5 @@ def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["isin"], set_={"step": step}))
         return {"sent": [a.email.subject for a in found]}
 
+    app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts}
     return app

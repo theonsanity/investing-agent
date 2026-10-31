@@ -1,3 +1,5 @@
+import { authHeader } from './auth'
+
 // Typed access to the FastAPI backend (proxied under /api in development).
 
 export type Warning = { kind: string; subject: string; value: string; limit: string }
@@ -45,14 +47,18 @@ export type ImportResult = {
 }
 
 export class ApiError extends Error {}
+export class SignedOut extends ApiError {}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const auth = await authHeader()
+  if (auth == null) throw new SignedOut('You are signed out.')
   let response: Response
   try {
-    response = await fetch(`/api${path}`, init)
+    response = await fetch(`/api${path}`, { ...init, headers: { ...init?.headers, ...auth } })
   } catch {
     throw new ApiError('The backend is not reachable. Start it with: uv run python -m investing_agent.dev')
   }
+  if (response.status === 401) throw new SignedOut('Your session expired.')
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = body?.detail
