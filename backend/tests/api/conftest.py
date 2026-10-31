@@ -5,6 +5,8 @@ Real Postgres (embedded via pgserver, no Docker needed); external services faked
 
 import tempfile
 from collections.abc import Iterator
+from datetime import date
+from decimal import Decimal
 
 import pgserver
 import pytest
@@ -22,11 +24,33 @@ def engine() -> Iterator[sa.Engine]:
     yield sa.create_engine(uri)
 
 
+class FakeMarket:
+    """Prices and earnings dates set by each test."""
+
+    def __init__(self) -> None:
+        self.closes: dict[str, dict[date, Decimal]] = {}
+        self.earnings: dict[str, list[date]] = {}
+
+    def set_closes(self, isin: str, closes: dict[str, str]) -> None:
+        self.closes[isin] = {date.fromisoformat(d): Decimal(p) for d, p in closes.items()}
+
+    def daily_closes(self, isin: str, start: date, end: date) -> dict[date, Decimal]:
+        return {d: p for d, p in self.closes.get(isin, {}).items() if start <= d <= end}
+
+    def earnings_dates(self, isin: str) -> list[date]:
+        return self.earnings.get(isin, [])
+
+
 @pytest.fixture
-def client(engine: sa.Engine) -> TestClient:
+def market() -> FakeMarket:
+    return FakeMarket()
+
+
+@pytest.fixture
+def client(engine: sa.Engine, market: FakeMarket) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine))
+    return TestClient(create_app(engine, market))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

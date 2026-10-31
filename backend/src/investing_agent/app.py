@@ -12,16 +12,22 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import scalable, tax
+from investing_agent import audit, scalable, tax
+from investing_agent.market import MarketData
 from investing_agent.store import broker_rows, settings
 
 
 
 class Settings(BaseModel):
     sparerpauschbetrag: Decimal = Field(default=tax.SPARERPAUSCHBETRAG, ge=0)
+    benchmark_isin: str = "IE00B4L5Y983"  # iShares Core MSCI World
 
 
-def create_app(engine: sa.Engine) -> FastAPI:
+def _percent(value: Decimal | None) -> str | None:
+    return None if value is None else f"{value:.1f}"
+
+
+def create_app(engine: sa.Engine, market: MarketData) -> FastAPI:
     app = FastAPI(title="Investing Agent")
 
     def load_rows(*where: sa.ColumnElement[bool]) -> list[scalable.BrokerRow]:
@@ -84,5 +90,22 @@ def create_app(engine: sa.Engine) -> FastAPI:
         except ValueError as error:  # e.g. a sell without its buy in the imported history
             raise HTTPException(422, str(error)) from error
         return {k: str(v) for k, v in dataclasses.asdict(result).items()}
+
+    @app.get("/audit")
+    def trading_audit(as_of: date | None = None) -> dict[str, Any]:
+        trades = audit.audit(load_rows(), market, load_settings().benchmark_isin,
+                             as_of or date.today())
+        return {
+            "summary": [{"side": h.side, "trigger": h.trigger, "trades": h.trades, "judged": h.judged,
+                         "hit_rate": _percent(h.hit_rate),
+                         "average_edge": _percent(h.average_edge)}
+                        for h in audit.summarize(trades)],
+            "trades": [{"on": t.on.isoformat(), "isin": t.isin, "name": t.name, "side": t.side,
+                        "trigger": t.trigger, "move_before": _percent(t.move_before),
+                        "after_90_days": _percent(t.after_90_days),
+                        "benchmark_after_90_days": _percent(t.benchmark_after_90_days),
+                        "edge": _percent(t.edge)}
+                       for t in trades],
+        }
 
     return app
