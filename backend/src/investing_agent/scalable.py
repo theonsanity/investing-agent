@@ -1,0 +1,136 @@
+"""Parser for Scalable Capital broker transaction exports (CSV)."""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass
+from datetime import date, time
+from decimal import Decimal, InvalidOperation
+
+from investing_agent.tax import AssetClass, Transaction
+
+# Until instrument types come from the Xetra list: fund ISINs (IE/LU) named like an ETF.
+_ETF_WORDS = ("ETF", "UCITS", "MSCI", "S&P 500", "iShares", "Xtrackers", "SPDR", "Vanguard")
+
+
+@dataclass(frozen=True)
+class BrokerRow:
+    reference: str
+    on: date
+    at: time
+    type: str
+    isin: str
+    name: str
+    shares: Decimal
+    price: Decimal
+    amount: Decimal
+    fee: Decimal
+    tax: Decimal
+
+
+    @property
+    def share_change(self) -> Decimal:
+        """Signed change in the position: sells are exported with positive shares."""
+        return -self.shares if self.type == "Sell" else self.shares
+
+
+@dataclass(frozen=True)
+class Rejected:
+    line: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class ParsedExport:
+    rows: list[BrokerRow]
+    ignored: int  # cancelled or rejected orders
+    rejected: list[Rejected]
+    unknown_types: dict[str, int]  # stored, but neither holdings nor tax understand them yet
+
+
+COLUMNS = {"date", "time", "status", "reference", "description", "assetType", "type", "isin",
+           "shares", "price", "amount", "fee", "tax", "currency"}
+POSITION_TYPES = ("Buy", "Sell", "Security transfer", "Corporate action")
+CASH_TYPES = ("Deposit", "Withdrawal", "Fee", "Taxes", "Cash Transfer In", "Cash Transfer Out")
+INCOME_TYPES = ("Distribution", "Interest")
+KNOWN_TYPES = (*POSITION_TYPES, *CASH_TYPES, *INCOME_TYPES)
+
+
+def _number(text: str) -> Decimal:
+    """German format: '1.000,99' → 1000.99; empty → 0."""
+    return Decimal(text.replace(".", "").replace(",", ".")) if text.strip() else Decimal(0)
+
+
+def parse(content: bytes) -> ParsedExport:
+    """Raises ValueError when the file is not a Scalable broker export."""
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")), delimiter=";")
+    missing = COLUMNS - set(reader.fieldnames or ())
+    if missing:
+        raise ValueError(f"not a Scalable Capital export, missing columns: {sorted(missing)}")
+    rows, rejected, ignored = [], [], 0
+    unknown: dict[str, int] = {}
+    for line, raw in enumerate(reader, start=2):
+        if raw["status"] != "Executed":
+            ignored += 1
+            continue
+        try:
+            rows.append(BrokerRow(
+                reference=raw["reference"], on=date.fromisoformat(raw["date"]),
+                at=time.fromisoformat(raw["time"]), type=raw["type"], isin=raw["isin"],
+                name=raw["description"], shares=_number(raw["shares"]),
+                price=_number(raw["price"]), amount=_number(raw["amount"]),
+                fee=_number(raw["fee"]), tax=_number(raw["tax"]),
+            ))
+        except (ValueError, InvalidOperation, KeyError, TypeError) as error:
+            rejected.append(Rejected(line, f"{type(error).__name__}: {error}"))
+            continue
+        if raw["type"] not in KNOWN_TYPES:
+            unknown[raw["type"]] = unknown.get(raw["type"], 0) + 1
+    return ParsedExport(rows, ignored, rejected, unknown)
+
+
+def asset_class(isin: str, name: str) -> AssetClass:
+    if isin[:2] in ("IE", "LU") and any(w.lower() in name.lower() for w in _ETF_WORDS):
+        return AssetClass.EQUITY_ETF
+    return AssetClass.STOCK
+
+
+def tax_transactions(rows: list[BrokerRow]) -> list[Transaction]:
+    """Scalable rows → tax engine events. `amount` is gross for trades, net for distributions."""
+    names = {row.isin: row.name for row in rows}
+    events = []
+    for row in rows:
+        asset = asset_class(row.isin, names[row.isin])
+        if row.type == "Buy":
+            events.append(Transaction.buy(row.on, row.isin, asset, row.shares, row.price, row.fee))
+        elif row.type == "Sell":
+            events.append(Transaction.sell(row.on, row.isin, asset, row.shares, row.price,
+                                           row.fee))
+        elif row.type in INCOME_TYPES:  # paid out after tax: gross = amount + tax
+            events.append(Transaction.dividend(row.on, row.isin, asset, row.amount + row.tax))
+    events += _corporate_actions([r for r in rows if r.type == "Corporate action"], names)
+    return events
+
+
+def _corporate_actions(rows: list[BrokerRow], names: dict[str, str]) -> list[Transaction]:
+    """Same-day corporate action rows net out per ISIN: one ISIN shrinking while another
+    grows is an ISIN change; a single ISIN changing is a split or bonus shares.
+    Security transfers are not tax events and are skipped entirely."""
+    by_day: dict[date, dict[str, Decimal]] = {}
+    for row in rows:
+        change = by_day.setdefault(row.on, {})
+        change[row.isin] = change.get(row.isin, Decimal(0)) + row.shares
+    events = []
+    for on, change in by_day.items():
+        moved = {isin: delta for isin, delta in change.items() if delta}
+        out = [i for i, d in moved.items() if d < 0]
+        into = [i for i, d in moved.items() if d > 0]
+        if len(out) == 1 and len(into) == 1:
+            old, new = out[0], into[0]
+            events.append(Transaction.conversion(on, old, asset_class(old, names[old]),
+                                                 -moved[old], new, moved[new]))
+        else:
+            events += [Transaction.adjustment(on, isin, asset_class(isin, names[isin]), delta)
+                       for isin, delta in moved.items()]
+    return events
