@@ -157,10 +157,26 @@ def without_round_trip_transfers(rows: list[BrokerRow]) -> list[BrokerRow]:
 def holdings(rows: list[BrokerRow], on: date = date.max) -> list[Holding]:
     """Open positions on `on`, from buys, sells, transfers and corporate actions."""
     quantity: dict[str, Decimal] = {}
-    names: dict[str, str] = {}
     for row in without_round_trip_transfers(rows):
         if row.type in POSITION_TYPES and row.on <= on:
             quantity[row.isin] = quantity.get(row.isin, Decimal(0)) + row.share_change
-        names[row.isin] = row.name
+    names = readable_names(rows)
     return [Holding(isin, names[isin], q, asset_class(isin, names[isin]))
             for isin, q in sorted(quantity.items()) if q > 0]
+
+
+def readable_names(rows: list[BrokerRow]) -> dict[str, str]:
+    """Latest real name per ISIN. Scalable books a new ISIN after a corporate action with
+    the ISIN itself as its description, so it inherits the name of the ISIN it replaced."""
+    names: dict[str, str] = {}
+    for row in rows:
+        if row.name and row.name != row.isin:
+            names[row.isin] = row.name
+    for row in rows:
+        if row.isin not in names and row.type == "Corporate action":
+            replaced = [r.isin for r in rows if r.type == "Corporate action" and r.on == row.on
+                        and r.isin != row.isin and r.isin in names]
+            names[row.isin] = names[replaced[0]] if replaced else row.isin
+    for row in rows:
+        names.setdefault(row.isin, row.name or row.isin)
+    return names

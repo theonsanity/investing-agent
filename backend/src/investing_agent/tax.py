@@ -280,3 +280,20 @@ def average_cost(transactions: Sequence[Transaction]) -> dict[str, Decimal]:
         if quantity > 0:
             result[isin] = sum((lot.cost for lot in held), Decimal(0)) / quantity
     return result
+
+
+@dataclass(frozen=True)
+class RealizedSale:
+    sale: Transaction
+    gain: Decimal  # before Teilfreistellung
+    taxable_gain: Decimal  # after it
+
+
+def realized_sales(transactions: Sequence[Transaction], year: int) -> list[RealizedSale]:
+    """Every sale of `year` with its FIFO gain, in booking order."""
+    ledger, sales = _Ledger(), []
+    for tx in sorted(transactions, key=lambda t: (t.on, _SAME_DAY_ORDER.get(t.kind, 2))):
+        gain = ledger.book(tx)
+        if tx.kind is Kind.SELL and tx.on.year == year:
+            sales.append(RealizedSale(tx, gain, gain * (1 - tx.asset.teilfreistellung)))
+    return sales

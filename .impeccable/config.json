@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/assigned.html"
+        ],
+        "createdAt": "2026-10-31T21:57:12.909Z",
+        "reason": "decision-round sketch, not shipped; the built app uses a cool newsprint grey"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/model-pick.html"
+        ],
+        "createdAt": "2026-10-31T21:57:12.934Z",
+        "reason": "decision-round sketch, not shipped; the built app replaced cream with a cool newsprint grey"
+      },
+      {
+        "rule": "skipped-heading",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/model-pick.html"
+        ],
+        "createdAt": "2026-10-31T21:57:12.956Z",
+        "reason": "decision-round sketch, not shipped"
+      }
+    ]
+  }
+}

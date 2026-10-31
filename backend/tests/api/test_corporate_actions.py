@@ -96,3 +96,14 @@ def test_selling_more_than_imported_is_a_clear_client_error(client: TestClient) 
 
     assert response.status_code == 422
     assert OLD in response.json()["detail"]
+
+
+def test_an_isin_change_keeps_the_holdings_readable_name(client: TestClient) -> None:
+    # Scalable books the new ISIN with the ISIN itself as its description.
+    upload(client, scalable_csv(
+        row("R1", "2025-01-10", "Buy", OLD, "10", "100,00", name="MicroVision"),
+        row("R2", "2025-08-03", "Corporate action", OLD, "-10", name="MicroVision"),
+        row("R3", "2025-08-03", "Corporate action", NEW, "1", name=NEW),
+    ))
+
+    assert client.get("/holdings").json() == [{"isin": NEW, "name": "MicroVision", "quantity": "1"}]

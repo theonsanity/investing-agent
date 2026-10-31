@@ -1,7 +1,8 @@
 """Free market-data adapter: OpenFIGI (ISIN → ticker), Yahoo Finance (prices, earnings
 dates) and ECB reference rates (USD → EUR). Unofficial for Yahoo: may break or rate-limit.
 
-Results are cached per instance; failed or empty lookups are not, so they retry next time.
+Results are cached per instance, including "this source has no data" answers; lookups that
+failed on the network are not cached, so they retry next time.
 """
 
 from __future__ import annotations
@@ -34,31 +35,30 @@ class YahooMarket:
         self._sector_cache: dict[str, str] = {}
         self._fx: dict[date, Decimal] = {}
 
-    def _tickers(self, isin: str) -> tuple[str, ...]:
-        """German listing (EUR) and US listing (USD), whichever exist."""
+    def _tickers(self, isin: str) -> tuple[str, ...] | None:
+        """German listing (EUR) and US listing (USD), whichever exist; None if the lookup
+        failed (network or rate limit), so callers don't cache a false "no data"."""
         if isin in self._ticker_cache:
             return self._ticker_cache[isin]
         response = None
-        for attempt in range(4):  # free tier: 25 requests a minute, answers 429 beyond that
+        for _ in range(10):  # free tier: 25 requests a minute, answers 429 beyond that
             try:
                 response = requests.post(OPENFIGI, timeout=30,
                                          json=[{"idType": "ID_ISIN", "idValue": isin}])
             except requests.RequestException as error:
                 log.warning("OpenFIGI lookup for %s failed: %s", isin, error)
-                return ()
+                return None
             if response.status_code != 429:
                 break
-            time.sleep(3 * (attempt + 1))
+            time.sleep(7)  # ten tries span the one-minute window
         if response is None or not response.ok:
-            return ()
+            return None
         data = response.json()[0].get("data", [])
         german = sorted({d["ticker"] + ".DE" for d in data
                          if d.get("exchCode") == XETRA_COMPOSITE})
         us = sorted({d["ticker"].replace("/", "-") for d in data if d.get("exchCode") == "US"})
-        tickers = (*german[:1], *us[:1])
-        if tickers:
-            self._ticker_cache[isin] = tickers
-        return tickers
+        self._ticker_cache[isin] = (*german[:1], *us[:1])
+        return self._ticker_cache[isin]
 
     def _usd_per_eur(self) -> dict[date, Decimal]:
         if not self._fx:
@@ -77,13 +77,16 @@ class YahooMarket:
         primary listing). Closes are split-adjusted by Yahoo."""
         if isin in self._history_cache:
             return self._history_cache[isin]
+        tickers = self._tickers(isin)
         best: dict[date, Decimal] = {}
-        for ticker in self._tickers(isin):
+        failed = tickers is None
+        for ticker in tickers or ():
             try:
                 frame = yf.Ticker(ticker).history(start=self.start.isoformat(),
                                                   auto_adjust=False)
             except Exception as error:  # noqa: BLE001 - yfinance raises many kinds
                 log.warning("Yahoo history for %s failed: %s", ticker, error)
+                failed = True
                 continue
             if frame is None or frame.empty or len(frame) <= len(best):
                 continue
@@ -94,7 +97,7 @@ class YahooMarket:
                 closes = {d: p / rate for d, p in closes.items()
                           if (rate := close_on_or_before(fx, d)) is not None}
             best = closes
-        if best:
+        if best or not failed:
             self._history_cache[isin] = best
         return best
 
@@ -104,24 +107,34 @@ class YahooMarket:
     def earnings_dates(self, isin: str) -> list[date]:
         """Past and announced report dates; the US listing knows them best."""
         if isin not in self._earnings_cache:
-            for ticker in self._tickers(isin)[::-1]:
+            tickers = self._tickers(isin)
+            if tickers is None:
+                return []
+            found: list[date] = []
+            for ticker in tickers[::-1]:
                 try:
                     frame = yf.Ticker(ticker).get_earnings_dates(limit=40)
-                except Exception:  # noqa: BLE001 - no earnings for many listings
+                except Exception:  # noqa: BLE001 - Yahoo raises for listings without reports
                     continue
                 if frame is not None and not frame.empty:
-                    self._earnings_cache[isin] = sorted({ts.date() for ts in frame.index})
+                    found = sorted({ts.date() for ts in frame.index})
                     break
-        return self._earnings_cache.get(isin, [])
+            self._earnings_cache[isin] = found  # ETFs and many listings have none
+        return self._earnings_cache[isin]
 
     def sector(self, isin: str) -> str | None:
         if isin not in self._sector_cache:
-            for ticker in self._tickers(isin)[::-1]:
+            tickers = self._tickers(isin)
+            if tickers is None:
+                return None
+            sector = ""
+            for ticker in tickers[::-1]:
                 try:
                     found = yf.Ticker(ticker).info.get("sector")
                 except Exception:  # noqa: BLE001 - Yahoo has no profile for many listings
                     continue
                 if found:
-                    self._sector_cache[isin] = str(found)
+                    sector = str(found)
                     break
-        return self._sector_cache.get(isin)
+            self._sector_cache[isin] = sector
+        return self._sector_cache[isin] or None

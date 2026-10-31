@@ -42,3 +42,24 @@ def test_a_bank_period_shows_only_that_banks_income_like_its_certificate(
     assert (old_bank["stock_gains"], old_bank["capital_income"]) == ("500.00", "500.00")
     assert (new_bank["stock_gains"], new_bank["capital_income"]) == ("200.00", "200.00")
     assert whole_year["stock_gains"] == "700.00"
+
+
+def test_the_sales_behind_a_years_gains_are_listed(client: TestClient) -> None:
+    upload(client, scalable_csv(
+        '2025-01-10;10:00:00;Executed;"R1";"Apple";Security;Buy;US0378331005;20;100,00;-2.000,00;0,00;0,00;EUR',
+        '2025-06-10;10:00:00;Executed;"R2";"Apple";Security;Sell;US0378331005;10;150,00;1.500,00;1,00;0,00;EUR',
+        '2025-02-10;10:00:00;Executed;"R3";"iShares Core MSCI World UCITS ETF";Security;Buy;IE00B4L5Y983;10;100,00;-1.000,00;0,00;0,00;EUR',
+        '2025-07-10;10:00:00;Executed;"R4";"iShares Core MSCI World UCITS ETF";Security;Sell;IE00B4L5Y983;10;110,00;1.100,00;0,00;0,00;EUR',
+        '2024-12-10;10:00:00;Executed;"R5";"Apple";Security;Buy;US0378331005;1;90,00;-90,00;0,00;0,00;EUR',
+    ))
+
+    sales = client.get("/tax/2025/sales").json()
+
+    # FIFO: the 2024 share is sold first. 10 × 150 − 1 fee − (90 + 9 × 100) = 509.
+    # ETF gain 100, of which 70 taxable after the 30% Teilfreistellung.
+    assert sales == [
+        {"on": "2025-06-10", "isin": "US0378331005", "name": "Apple", "quantity": "10",
+         "proceeds": "1499.00", "gain": "509.00", "taxable_gain": "509.00"},
+        {"on": "2025-07-10", "isin": "IE00B4L5Y983", "name": "iShares Core MSCI World UCITS ETF",
+         "quantity": "10", "proceeds": "1100.00", "gain": "100.00", "taxable_gain": "70.00"},
+    ]

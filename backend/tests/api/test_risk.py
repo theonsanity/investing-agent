@@ -127,3 +127,13 @@ def test_a_holding_priced_late_is_not_counted_as_a_loss(
                                 row("R2", "2025-03-10", "Buy", MSFT, "10", "100,00")))
 
     assert client.get("/risk", params={"as_of": "2025-06-03"}).json()["drawdown"] == "0.0"
+
+
+def test_each_position_carries_its_sector(client: TestClient, market: FakeMarket) -> None:
+    market.set_closes(APPLE, {"2025-06-02": "100"})
+    market.sectors[APPLE] = "Technology"
+    upload(client, scalable_csv(buy("R1", "2025-06-02", APPLE, "1", "100,00")))
+
+    position = client.get("/risk", params={"as_of": "2025-06-03"}).json()["positions"][0]
+
+    assert position["sector"] == "Technology"

@@ -96,3 +96,13 @@ def test_stocks_in_an_overweight_sector_are_not_suggested(
     plan = client.get("/plan", params={"amount": "1000", "as_of": "2025-06-03"}).json()
 
     assert plan["eligible_stocks"] == ["Amazon", "Tesla"]
+
+
+def test_holdings_without_a_price_are_not_suggested(
+        client: TestClient, market: FakeMarket) -> None:
+    portfolio(client, market, apple_shares="10")
+    del market.closes[APPLE]
+
+    plan = client.get("/plan", params={"amount": "1000", "as_of": "2025-06-03"}).json()
+
+    assert "Apple" not in plan["eligible_stocks"]

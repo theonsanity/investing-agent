@@ -1,0 +1,583 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-31T22:08:46+00:00",
+  "title": "Design System: Investing Agent",
+  "extensions": {
+    "colorMeta": {
+      "newsprint-ground": {
+        "role": "neutral",
+        "displayName": "Cool Newsprint",
+        "canonical": "#eceeec",
+        "tonalRamp": [
+          "#242824",
+          "#404740",
+          "#5b665b",
+          "#778577",
+          "#95a095",
+          "#b4bcb4",
+          "#d3d7d3",
+          "#f2f3f2"
+        ]
+      },
+      "black-ink": {
+        "role": "neutral",
+        "displayName": "Black Ink",
+        "canonical": "#121416",
+        "tonalRamp": [
+          "#22262a",
+          "#3d434a",
+          "#57616a",
+          "#717e8a",
+          "#919ba5",
+          "#b1b8bf",
+          "#d1d5d9",
+          "#f1f2f4"
+        ]
+      },
+      "grey-ink": {
+        "role": "neutral",
+        "displayName": "Grey Ink",
+        "canonical": "#474c52",
+        "tonalRamp": [
+          "#242629",
+          "#3f4348",
+          "#5a6067",
+          "#757d87",
+          "#949aa2",
+          "#b3b8bd",
+          "#d2d5d8",
+          "#f1f2f3"
+        ]
+      },
+      "hairline-rule": {
+        "role": "neutral",
+        "displayName": "Hairline Rule",
+        "canonical": "#c3c7c5",
+        "tonalRamp": [
+          "#252826",
+          "#414643",
+          "#5d6461",
+          "#79827e",
+          "#979e9b",
+          "#b6bab8",
+          "#d4d7d5",
+          "#f2f3f2"
+        ]
+      },
+      "heavy-rule": {
+        "role": "neutral",
+        "displayName": "Heavy Rule",
+        "canonical": "#121416",
+        "tonalRamp": [
+          "#22262a",
+          "#3d434a",
+          "#57616a",
+          "#717e8a",
+          "#919ba5",
+          "#b1b8bf",
+          "#d1d5d9",
+          "#f1f2f4"
+        ]
+      },
+      "row-shade": {
+        "role": "neutral",
+        "displayName": "Row Shade",
+        "canonical": "#e2e5e3",
+        "tonalRamp": [
+          "#242826",
+          "#404742",
+          "#5b665f",
+          "#77857b",
+          "#95a099",
+          "#b4bcb7",
+          "#d3d7d4",
+          "#f2f3f2"
+        ]
+      },
+      "business-orange": {
+        "role": "primary",
+        "displayName": "Business-Paper Orange",
+        "canonical": "#f08a24",
+        "tonalRamp": [
+          "#482605",
+          "#7e4309",
+          "#b5610c",
+          "#eb7e10",
+          "#f29b43",
+          "#f6b87a",
+          "#fad5b1",
+          "#fdf2e7"
+        ]
+      },
+      "business-orange-hover": {
+        "role": "primary",
+        "displayName": "Business-Paper Orange, Hover",
+        "canonical": "#f6a24f",
+        "tonalRamp": [
+          "#492604",
+          "#804307",
+          "#b86009",
+          "#ef7d0c",
+          "#f59a40",
+          "#f8b878",
+          "#fbd5af",
+          "#fef2e7"
+        ]
+      },
+      "minus-red": {
+        "role": "tertiary",
+        "displayName": "Minus Red",
+        "canonical": "#b3261e",
+        "tonalRamp": [
+          "#420e0b",
+          "#731913",
+          "#a5231c",
+          "#d72e24",
+          "#e25b53",
+          "#eb8b85",
+          "#f3bab7",
+          "#fbeae9"
+        ]
+      },
+      "plus-green": {
+        "role": "tertiary",
+        "displayName": "Plus Green",
+        "canonical": "#146c2e",
+        "tonalRamp": [
+          "#0c411b",
+          "#157230",
+          "#1ea345",
+          "#27d45a",
+          "#56e07f",
+          "#87e9a4",
+          "#b8f2c9",
+          "#e9fbef"
+        ]
+      },
+      "recheck-amber": {
+        "role": "tertiary",
+        "displayName": "Re-check Amber",
+        "canonical": "#f5d27a",
+        "tonalRamp": [
+          "#473405",
+          "#7d5c09",
+          "#b4840e",
+          "#eaac12",
+          "#f1c045",
+          "#f5d27b",
+          "#f9e5b1",
+          "#fdf7e7"
+        ]
+      },
+      "recheck-amber-ink": {
+        "role": "tertiary",
+        "displayName": "Re-check Amber Ink",
+        "canonical": "#5a3d00",
+        "tonalRamp": [
+          "#4c3400",
+          "#875b00",
+          "#c18300",
+          "#fbaa00",
+          "#ffbe37",
+          "#ffd171",
+          "#ffe4ab",
+          "#fff7e6"
+        ]
+      },
+      "focus-blue": {
+        "role": "tertiary",
+        "displayName": "Focus Blue",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "#091843",
+          "#102b77",
+          "#173daa",
+          "#1e50de",
+          "#4e76e7",
+          "#829eee",
+          "#b5c6f5",
+          "#e9eefc"
+        ]
+      },
+      "night-ground": {
+        "role": "neutral",
+        "displayName": "Night Cool Newsprint",
+        "canonical": "#16191c",
+        "tonalRamp": [
+          "#22262b",
+          "#3b434b",
+          "#55616c",
+          "#6f7e8d",
+          "#8f9ba7",
+          "#afb8c0",
+          "#d0d5da",
+          "#f1f2f4"
+        ]
+      },
+      "night-ink": {
+        "role": "neutral",
+        "displayName": "Night Black Ink",
+        "canonical": "#e6e8e7",
+        "tonalRamp": [
+          "#252826",
+          "#414643",
+          "#5d6561",
+          "#78837e",
+          "#979f9b",
+          "#b5bbb8",
+          "#d3d7d5",
+          "#f2f3f2"
+        ]
+      },
+      "night-grey-ink": {
+        "role": "neutral",
+        "displayName": "Night Grey Ink",
+        "canonical": "#a9afb5",
+        "tonalRamp": [
+          "#232629",
+          "#3e4348",
+          "#596168",
+          "#747e87",
+          "#939ba2",
+          "#b3b8bd",
+          "#d2d5d8",
+          "#f1f2f3"
+        ]
+      },
+      "night-rule": {
+        "role": "neutral",
+        "displayName": "Night Hairline Rule",
+        "canonical": "#383e44",
+        "tonalRamp": [
+          "#23262a",
+          "#3d434a",
+          "#57616a",
+          "#727e8a",
+          "#919ba5",
+          "#b1b8bf",
+          "#d1d5d9",
+          "#f1f2f3"
+        ]
+      },
+      "night-shade": {
+        "role": "neutral",
+        "displayName": "Night Row Shade",
+        "canonical": "#1f2327",
+        "tonalRamp": [
+          "#22262b",
+          "#3c434b",
+          "#56616c",
+          "#6f7e8c",
+          "#8f9ba6",
+          "#b0b8c0",
+          "#d0d5da",
+          "#f1f2f4"
+        ]
+      },
+      "night-orange": {
+        "role": "primary",
+        "displayName": "Night Business-Paper Orange",
+        "canonical": "#f59e3b",
+        "tonalRamp": [
+          "#492804",
+          "#804707",
+          "#b86609",
+          "#ef850c",
+          "#f5a140",
+          "#f8bc78",
+          "#fbd8af",
+          "#fef3e7"
+        ]
+      },
+      "night-orange-hover": {
+        "role": "primary",
+        "displayName": "Night Business-Paper Orange, Hover",
+        "canonical": "#f8b56a",
+        "tonalRamp": [
+          "#492803",
+          "#814706",
+          "#b86509",
+          "#f0840b",
+          "#f6a040",
+          "#f9bc77",
+          "#fbd7af",
+          "#fef3e7"
+        ]
+      },
+      "night-minus-red": {
+        "role": "tertiary",
+        "displayName": "Night Minus Red",
+        "canonical": "#ff7a6e",
+        "tonalRamp": [
+          "#4c0600",
+          "#870b00",
+          "#c11000",
+          "#fb1500",
+          "#ff4737",
+          "#ff7d71",
+          "#ffb2ab",
+          "#ffe8e6"
+        ]
+      },
+      "night-plus-green": {
+        "role": "tertiary",
+        "displayName": "Night Plus Green",
+        "canonical": "#5cc98f",
+        "tonalRamp": [
+          "#133925",
+          "#226541",
+          "#30915d",
+          "#3fbd7a",
+          "#69cd98",
+          "#94dcb6",
+          "#c0ead4",
+          "#ecf9f2"
+        ]
+      },
+      "night-recheck-amber": {
+        "role": "tertiary",
+        "displayName": "Night Re-check Amber",
+        "canonical": "#6b4e0f",
+        "tonalRamp": [
+          "#433109",
+          "#765611",
+          "#a97b18",
+          "#dca11f",
+          "#e6b74f",
+          "#eecc82",
+          "#f5e1b6",
+          "#fcf6e9"
+        ]
+      },
+      "night-recheck-amber-ink": {
+        "role": "tertiary",
+        "displayName": "Night Re-check Amber Ink",
+        "canonical": "#ffe3a3",
+        "tonalRamp": [
+          "#4c3500",
+          "#875e00",
+          "#c18600",
+          "#fbaf00",
+          "#ffc237",
+          "#ffd471",
+          "#ffe5ab",
+          "#fff7e6"
+        ]
+      },
+      "night-focus-blue": {
+        "role": "tertiary",
+        "displayName": "Night Focus Blue",
+        "canonical": "#8ab4ff",
+        "tonalRamp": [
+          "#001b4c",
+          "#003087",
+          "#0045c1",
+          "#005afb",
+          "#377fff",
+          "#71a4ff",
+          "#abc9ff",
+          "#e6efff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "nameplate": {
+        "displayName": "Nameplate",
+        "purpose": "Masthead title only; all-small-caps serif."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Data-written verdict leading Overview and Plan; max 32ch, balanced."
+      },
+      "deck": {
+        "displayName": "Deck",
+        "purpose": "Serif sentence(s) under the headline naming the numbers; grey ink, max 60ch."
+      },
+      "title": {
+        "displayName": "Section Title",
+        "purpose": "Serif section heads under a 2px ink rule."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Right-aligned tabular values in the figures column."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Table cells and form values; tabular figures."
+      },
+      "note": {
+        "displayName": "Note",
+        "purpose": "Section notes, counts, edition line, field labels, button labels."
+      },
+      "column-head": {
+        "displayName": "Column Head",
+        "purpose": "Uppercase letterspaced table headers; tables only."
+      }
+    },
+    "shadows": [],
+    "rules": [
+      {
+        "name": "masthead-double",
+        "value": "4px double var(--rule-strong)",
+        "purpose": "Closes the masthead."
+      },
+      {
+        "name": "section-open",
+        "value": "2px solid var(--rule-strong)",
+        "purpose": "Opens every section head."
+      },
+      {
+        "name": "head-underline",
+        "value": "1px solid var(--rule-strong)",
+        "purpose": "Under table heads; top of the figures column."
+      },
+      {
+        "name": "hairline",
+        "value": "1px solid var(--rule)",
+        "purpose": "Row dividers, column dividers, figures-column left rule."
+      },
+      {
+        "name": "nav-active",
+        "value": "3px solid var(--ink)",
+        "purpose": "Underline of the active section tab."
+      }
+    ],
+    "motion": [
+      {
+        "name": "loading-pulse",
+        "value": "pulse 1.4s ease-out infinite (opacity 1 to 0.45)",
+        "purpose": "Loading text only; off under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "min-width",
+        "value": "1024px"
+      },
+      {
+        "name": "page",
+        "value": "1280px"
+      },
+      {
+        "name": "night-edition",
+        "value": "prefers-color-scheme: dark"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The only orange element: the press target at a row or form end.",
+      "html": "<button class=\"ds-button\">Make the plan</button> <button class=\"ds-button\" disabled>Working…</button>",
+      "css": ".ds-button{font:600 13px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;background:var(--action,#f08a24);color:var(--action-ink,#121416);border:0;padding:7px 14px;border-radius:3px;cursor:pointer}.ds-button:hover{background:var(--action-hover,#f6a24f)}.ds-button:focus-visible{outline:2px solid var(--focus,#1d4ed8);outline-offset:2px}.ds-button:disabled{background:var(--rule,#c3c7c5);color:var(--ink-2,#474c52);cursor:not-allowed}"
+    },
+    {
+      "name": "Link Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Go-elsewhere action at a row end; orange 2px underline.",
+      "html": "<a class=\"ds-link\" href=\"#\">See this month's plan</a>",
+      "css": ".ds-link{font:13px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;color:var(--ink,#121416);text-decoration:underline;text-decoration-color:var(--action,#f08a24);text-decoration-thickness:2px;text-underline-offset:3px;cursor:pointer}.ds-link:focus-visible{outline:2px solid var(--focus,#1d4ed8);outline-offset:2px}"
+    },
+    {
+      "name": "Underline Field",
+      "kind": "input",
+      "refersTo": "input-underline",
+      "description": "Labelled underline-only input; focus thickens the rule to blue.",
+      "html": "<label class=\"ds-field\">Amount in euros<input class=\"ds-input\" value=\"750\"></label>",
+      "css": ".ds-field{display:grid;gap:4px;font:13px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;color:var(--ink-2,#474c52);width:160px}.ds-input{font:15px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#121416);background:transparent;border:0;border-bottom:1px solid var(--rule-strong,#121416);padding:6px 2px;border-radius:0}.ds-input:focus{outline:none;border-bottom:2px solid var(--focus,#1d4ed8);padding-bottom:5px}"
+    },
+    {
+      "name": "Section Tabs",
+      "kind": "nav",
+      "refersTo": "nav-section-tab",
+      "description": "Masthead section navigation above the double rule.",
+      "html": "<nav class=\"ds-nav\"><button aria-current=\"page\">Overview</button><button>Holdings</button><button>Trading audit</button><button>Tax</button></nav>",
+      "css": ".ds-nav{display:flex;gap:4px;border-bottom:4px double var(--rule-strong,#121416)}.ds-nav button{font:500 14px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;color:var(--ink-2,#474c52);background:none;border:0;padding:8px 12px 10px;cursor:pointer;border-bottom:3px solid transparent}.ds-nav button:hover{color:var(--ink,#121416)}.ds-nav button[aria-current=page]{color:var(--ink,#121416);border-bottom-color:var(--ink,#121416)}.ds-nav button:focus-visible{outline:2px solid var(--focus,#1d4ed8);outline-offset:2px}"
+    },
+    {
+      "name": "Re-check Tag",
+      "kind": "chip",
+      "refersTo": "tag-recheck",
+      "description": "Amber state tag in a holdings row; red variant for Over limit.",
+      "html": "<span class=\"ds-tag\">Re-check</span> <span class=\"ds-tag ds-tag-limit\">Over limit</span>",
+      "css": ".ds-tag{display:inline-block;font:600 12px -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;padding:1px 7px;border-radius:3px;background:var(--recheck-bg,#f5d27a);color:var(--recheck-ink,#5a3d00)}.ds-tag-limit{background:var(--neg,#b3261e);color:#fff}"
+    },
+    {
+      "name": "Ruled Table",
+      "kind": "custom",
+      "refersTo": "table-cell",
+      "description": "Section head over a market-page table: uppercase column heads, hairline rows, right-aligned tabular numbers.",
+      "html": "<div class=\"ds-sh\"><h2>Limits crossed</h2><span>1 warning</span></div><table class=\"ds-table\"><thead><tr><th>What</th><th class=\"n\">Now</th><th class=\"n\">Your limit</th></tr></thead><tbody><tr><td>Technology <span style=\"color:var(--ink-2,#474c52)\">· sector</span></td><td class=\"n neg\">50.3%</td><td class=\"n\">35.0%</td></tr><tr><td>The Trade Desk A</td><td class=\"n neg\">−76.4%</td><td class=\"n\">20.0%</td></tr></tbody></table>",
+      "css": ".ds-sh{display:flex;justify-content:space-between;align-items:baseline;border-top:2px solid var(--rule-strong,#121416);padding-top:10px;margin-bottom:8px;font:13px -apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink-2,#474c52)}.ds-sh h2{font:600 22px/1.2 'Source Serif 4 Variable','Iowan Old Style',Georgia,serif;color:var(--ink,#121416);margin:0}.ds-table{width:100%;border-collapse:collapse;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#121416)}.ds-table th{font:600 11px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-2,#474c52);text-align:left;padding:8px 10px 6px;border-bottom:1px solid var(--rule-strong,#121416)}.ds-table td{padding:7px 10px;border-bottom:1px solid var(--rule,#c3c7c5)}.ds-table tbody tr:hover td{background:var(--shade,#e2e5e3)}.ds-table .n{text-align:right;white-space:nowrap}.ds-table .neg{color:var(--neg,#b3261e)}"
+    },
+    {
+      "name": "Lead: Headline, Deck and Figures",
+      "kind": "custom",
+      "refersTo": "headline",
+      "description": "Signature move: tonight's verdict written from the data, beside the figures column.",
+      "html": "<article class=\"ds-lead\"><div><h2 class=\"ds-hl\">Technology is half the portfolio, above your 35% limit</h2><p class=\"ds-deck\">38 holdings trade 20% or more below their peak since you bought them; The Trade Desk A is down 76.4%.</p></div><dl class=\"ds-fig\"><div><dt>Portfolio value</dt><dd>€70,596</dd></div><div><dt>From peak</dt><dd style=\"color:var(--neg,#b3261e)\">−12.9%</dd></div><div><dt>ETF share</dt><dd>19.7%</dd></div></dl></article>",
+      "css": ".ds-lead{display:grid;grid-template-columns:2fr 1fr;gap:40px;color:var(--ink,#121416)}.ds-hl{font:600 46px/1.06 'Source Serif 4 Variable','Iowan Old Style',Georgia,serif;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:32ch}.ds-deck{font:400 19px/1.45 'Source Serif 4 Variable','Iowan Old Style',Georgia,serif;color:var(--ink-2,#474c52);margin:0;max-width:60ch}.ds-fig{margin:0;border-left:1px solid var(--rule,#c3c7c5);padding-left:24px}.ds-fig div{display:flex;justify-content:space-between;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--rule,#c3c7c5)}.ds-fig div:first-child{border-top:1px solid var(--rule-strong,#121416)}.ds-fig dt{font:13px -apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink-2,#474c52)}.ds-fig dd{margin:0;font:600 22px/1.1 -apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif;font-variant-numeric:tabular-nums}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Kursteil",
+    "overview": "The portfolio is set like the evening market page of a German financial daily. Each screen opens on a verdict written as a headline, and every figure that backs it up sits in a ruled, tabular column. The world is cool grey newsprint, black ink and hairline rules, with a heavy double rule under the masthead. Depth comes from rules and type weight, never from cards, panels or shadows.\n\nIt is dense on purpose. It is a single reader's evening paper, read on a laptop after the US close, and it lays out tables the way a market page does: hairline row dividers, letterspaced uppercase column heads, right-aligned tabular numbers. Colour is held back so that it carries meaning. Orange means \"you can press this\". Red, green and amber are reserved for minus, plus and re-check.\n\nThe night edition (`prefers-color-scheme: dark`) keeps the same grammar on a charcoal ground. Only the token values change; layout, rules and type stay the same.",
+    "keyCharacteristics": [
+      "Serif headline and deck are written from the data each evening; sans with tabular figures for every number.",
+      "Ruled sections replace cards: a 2px ink rule opens each section, 1px hairlines divide rows.",
+      "One action colour (business-paper orange), on controls only.",
+      "State colour only where the number means something: minus red, plus green, re-check amber.",
+      "Flat, square, paper-like; no shadows and almost no radius."
+    ],
+    "rules": [
+      {
+        "name": "The One Action Colour Rule",
+        "body": "Orange appears only on things you press: buttons, link underlines and selection. Never use it to decorate a figure, heading or rule.",
+        "section": "colors"
+      },
+      {
+        "name": "The Meaning-Only Colour Rule",
+        "body": "Red, green and amber appear only when a number or row carries that meaning. A column is never tinted for variety.",
+        "section": "colors"
+      },
+      {
+        "name": "The Night Edition Rule",
+        "body": "Dark mode swaps token values and nothing else. A new screen must work by referencing the custom properties, never literal hex values.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Voices Rule",
+        "body": "Serif is for words that make a statement (nameplate, headline, deck, section titles). Sans with tabular figures is for everything you read as data. Numbers never appear in the serif except inside a headline or deck sentence.",
+        "section": "typography"
+      },
+      {
+        "name": "The Written Headline Rule",
+        "body": "A screen's lead headline is a sentence generated from the data, naming the most serious issue first. The deck names the numbers. It is never a static page title.",
+        "section": "typography"
+      },
+      {
+        "name": "The Rules-Not-Boxes Rule",
+        "body": "Group content with horizontal rules and vertical hairlines, never with cards, panels, borders on all four sides or shadows. The upload drop zone (1px dashed ink border) is the single boxed exception, because it is a target you drop onto.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do open every screen with either a data-written headline and deck or a section head with a 2px ink rule.",
+      "Do put every number in the sans with tabular figures, right-aligned in its column.",
+      "Do reference the custom properties (`--ink`, `--rule`, `--action` and so on) so the night edition comes for free.",
+      "Do separate columns with a 1px hairline and 40px gutters, and rows with 1px hairlines.",
+      "Do colour a figure red or green only when its sign is the point. Use amber only for re-check."
+    ],
+    "donts": [
+      "Don't use orange on anything that cannot be pressed.",
+      "Don't build KPI-card grids, panels with all-round borders, or shadowed surfaces. This world refuses the admin-dashboard look.",
+      "Don't set figures in the serif, or set section titles in the sans.",
+      "Don't shift to a cream or warm paper ground. The newsprint is cool grey.",
+      "Don't add letterspaced uppercase labels above headings. Uppercase is reserved for table column heads.",
+      "Don't add icon glyphs. Sort carets and bars are drawn with CSS."
+    ]
+  }
+}

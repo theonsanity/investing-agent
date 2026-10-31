@@ -107,6 +107,21 @@ def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogS
                                                   set_={"value": str(value)}))
         return updated
 
+    @app.get("/tax/{year}/sales")
+    def tax_sales(year: int) -> list[dict[str, str]]:
+        """The sales behind a year's gains, oldest first."""
+        rows = load_rows()
+        names = scalable.readable_names(rows)
+        try:
+            sales = tax.realized_sales(scalable.tax_transactions(rows), year)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return [{"on": s.sale.on.isoformat(), "isin": s.sale.isin, "name": names[s.sale.isin],
+                 "quantity": _shares(s.sale.quantity),
+                 "proceeds": _money(s.sale.quantity * s.sale.price - s.sale.fee) or "",
+                 "gain": _money(s.gain) or "", "taxable_gain": _money(s.taxable_gain) or ""}
+                for s in sales]
+
     @app.get("/tax/{year}")
     def tax_year(year: int, since: date = date.min, until: date = date.max) -> dict[str, Any]:
         """`since`/`until` limit income to one bank's custody period, for its certificate."""
@@ -139,7 +154,7 @@ def create_app(engine: sa.Engine, market: MarketData, mailer: EmailSender = LogS
         view = risk.assess(load_rows(), market, load_settings().limits(), as_of or date.today())
         return {
             "total_value": _money(view.total_value),
-            "positions": [{"isin": p.isin, "name": p.name, "asset": p.asset.value,
+            "positions": [{"isin": p.isin, "name": p.name, "asset": p.asset.value, "sector": p.sector,
                            "quantity": _shares(p.quantity), "value": _money(p.value),
                            "weight": _percent(p.weight)} for p in view.positions],
             "sectors": [{"sector": s, "weight": _percent(w)} for s, w in view.sectors],

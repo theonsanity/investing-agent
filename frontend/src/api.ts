@@ -1,0 +1,87 @@
+// Typed access to the FastAPI backend (proxied under /api in development).
+
+export type Warning = { kind: string; subject: string; value: string; limit: string }
+export type Position = {
+  isin: string; name: string; asset: 'stock' | 'equity_etf'; sector: string; quantity: string
+  value: string | null; weight: string | null
+}
+export type Sale = {
+  on: string; isin: string; name: string; quantity: string
+  proceeds: string; gain: string; taxable_gain: string
+}
+export type Risk = {
+  total_value: string; positions: Position[]; sectors: { sector: string; weight: string }[]
+  drawdown: string | null; defensive: boolean; warnings: Warning[]
+}
+export type Status = { last_upload: string | null; stale: boolean }
+export type YearTax = {
+  year: string; taxable: string; allowance_used: string; tax_due: string
+  stock_losses_carried: string; general_losses_carried: string
+  stock_gains: string; capital_income: string
+}
+export type Habit = {
+  side: 'buy' | 'sell'; trigger: string; trades: number; judged: number
+  hit_rate: string | null; average_edge: string | null
+}
+export type AuditedTrade = {
+  on: string; isin: string; name: string; side: 'buy' | 'sell'; trigger: string
+  move_before: string | null; after_90_days: string | null
+  benchmark_after_90_days: string | null; edge: string | null
+}
+export type Audit = { summary: Habit[]; trades: AuditedTrade[] }
+export type Trim = { name: string; shares: string; proceeds: string; tax_due: string; net_proceeds: string }
+export type Plan = {
+  etf: string; stocks: string; etf_target: string; eligible_stocks: string[]
+  trims: Trim[]; reasons: string[]
+}
+export type Settings = {
+  sparerpauschbetrag: string; benchmark_isin: string; position_limit: string
+  sector_limit: string; thesis_check: string; drawdown_warning: string
+  drawdown_limit: string; alert_step: string; alert_reference: 'buy_price' | 'previous_close'
+}
+export type ImportResult = {
+  new: number; duplicates: number; ignored: number
+  rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
+}
+
+export class ApiError extends Error {}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, init)
+  } catch {
+    throw new ApiError('The backend is not reachable. Start it with: uv run python -m investing_agent.dev')
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const detail = body?.detail
+    throw new ApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`)
+  }
+  return response.json() as Promise<T>
+}
+
+export const api = {
+  risk: () => request<Risk>('/risk'),
+  status: () => request<Status>('/status'),
+  tax: (year: number, since?: string, until?: string) => {
+    const query = new URLSearchParams()
+    if (since) query.set('since', since)
+    if (until) query.set('until', until)
+    const suffix = query.size ? `?${query}` : ''
+    return request<YearTax>(`/tax/${year}${suffix}`)
+  },
+  sales: (year: number) => request<Sale[]>(`/tax/${year}/sales`),
+  audit: () => request<Audit>('/audit'),
+  plan: (amount: number) => request<Plan>(`/plan?amount=${amount}`),
+  settings: () => request<Settings>('/settings'),
+  saveSettings: (settings: Settings) =>
+    request<Settings>('/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
+    }),
+  upload: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<ImportResult>('/imports/scalable', { method: 'POST', body: form })
+  },
+}

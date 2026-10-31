@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;background:#f7f5f0;color:#16181b;font:14px/1.4 Georgia,"Times New Roman",serif}
+header{display:flex;align-items:baseline;gap:36px;padding:18px 48px;border-bottom:3px double #16181b}
+header b{font-size:22px;letter-spacing:.04em;font-variant:small-caps}
+header a{font:13px -apple-system,Arial,sans-serif;color:#16181b;text-decoration:none}
+header a.on{border-bottom:2px solid #c2410c}
+.date{margin-left:auto;font:12px -apple-system,Arial,sans-serif;color:#6b7280}
+.heads{display:grid;grid-template-columns:2fr 1fr 1fr;gap:32px;padding:20px 48px;border-bottom:1px solid #16181b}
+.heads h1{font-size:30px;line-height:1.1}
+.heads p{font-size:14px;color:#3a3d42;margin-top:6px}
+.heads h3{font-size:18px}
+.kpi{font:600 26px -apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums}
+.kpi.neg{color:#c2410c}
+.small{font:12px -apple-system,Arial,sans-serif;color:#6b7280}
+table{width:calc(100% - 96px);margin:16px 48px;border-collapse:collapse;font:13px -apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums}
+th{font-variant:small-caps;font-size:12px;text-align:left;border-bottom:1px solid #16181b;padding:5px 6px;color:#3a3d42}
+td{padding:5px 6px;border-bottom:1px solid #d9d5cb}
+td.n,th.n{text-align:right}
+.down{color:#c2410c}
+</style></head><body>
+<header><b>Depot</b><a class="on" href="#">Overview</a><a href="#">Holdings</a><a href="#">Audit</a><a href="#">Plan</a><a href="#">Tax</a><a href="#">Uploads</a><span class="date">Friday, 30 October 2026 · after the US close</span></header>
+<section class="heads">
+  <div><h1>Technology now half the portfolio, above your 35% limit</h1><p>38 holdings trade 20% or more below their peak since you bought them; The Trade Desk is down 76%.</p></div>
+  <div><span class="small">Portfolio value</span><div class="kpi">€69,079</div><span class="small">From peak</span><div class="kpi neg">−12.9%</div></div>
+  <div><h3>This month</h3><p class="small">€750 plan: €334.91 to the world ETF, €415.09 to 7 eligible stocks.</p></div>
+</section>
+<table><tr><th>Holding</th><th>Sector</th><th class="n">Shares</th><th class="n">Value</th><th class="n">Weight</th><th class="n">From peak</th><th>Note</th></tr>
+<tr><td>NVIDIA</td><td>Technology</td><td class="n">31</td><td class="n">€5,664</td><td class="n">8.2%</td><td class="n">−9.8%</td><td></td></tr>
+<tr><td>iShares MSCI Global Semiconductors</td><td>ETF</td><td class="n">480</td><td class="n">€5,181</td><td class="n">7.5%</td><td class="n">−12.1%</td><td></td></tr>
+<tr><td>Micron Technology</td><td>Technology</td><td class="n">22</td><td class="n">€4,766</td><td class="n">6.9%</td><td class="n down">−23.4%</td><td>Re-check</td></tr>
+<tr><td>SPDR MSCI ACWI IMI</td><td>ETF</td><td class="n">14.2</td><td class="n">€3,730</td><td class="n">5.4%</td><td class="n">−6.0%</td><td>Plan target</td></tr>
+<tr><td>iShares Core S&amp;P 500</td><td>ETF</td><td class="n">3.6</td><td class="n">€2,210</td><td class="n">3.2%</td><td class="n">−5.1%</td><td></td></tr>
+<tr><td>Taiwan Semiconductor ADR</td><td>Technology</td><td class="n">9</td><td class="n">€2,203</td><td class="n">3.2%</td><td class="n">−14.0%</td><td></td></tr>
+<tr><td>Rheinmetall</td><td>Industrials</td><td class="n">1</td><td class="n">€2,072</td><td class="n">3.0%</td><td class="n down">−46.0%</td><td>Re-check</td></tr>
+<tr><td>Broadcom</td><td>Technology</td><td class="n">7</td><td class="n">€2,069</td><td class="n">3.0%</td><td class="n down">−30.6%</td><td>Re-check</td></tr>
+<tr><td>Alphabet A</td><td>Communication</td><td class="n">8</td><td class="n">€1,610</td><td class="n">2.3%</td><td class="n down">−27.4%</td><td>Re-check</td></tr>
+<tr><td>Oracle</td><td>Technology</td><td class="n">6</td><td class="n">€1,045</td><td class="n">1.5%</td><td class="n down">−55.6%</td><td>Re-check</td></tr></table>
+</body></html>

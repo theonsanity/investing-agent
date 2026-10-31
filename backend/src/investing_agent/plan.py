@@ -62,8 +62,8 @@ def monthly(amount: Decimal, view: RiskView, rows: list[BrokerRow], position_lim
     blocked = {w.subject for w in view.warnings
                if w.kind in ("position_limit", "thesis_check", "sector_limit")}
     eligible = sorted(p.name for p in view.positions
-                      if p.asset is AssetClass.STOCK and p.name not in blocked
-                      and p.sector not in blocked)
+                      if p.asset is AssetClass.STOCK and p.value is not None
+                      and p.name not in blocked and p.sector not in blocked)
     # New ETF money goes to the benchmark or a broad world ETF already held, not a sector ETF.
     broad = [p for p in etfs if p.isin == benchmark
              or any(word in p.name.lower() for word in BROAD_ETF_WORDS)]

@@ -1,0 +1,4 @@
+.DS_Store
+# screenshots of the real portfolio stay local
+.impeccable/review/
+.impeccable/tmp/
