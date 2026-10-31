@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -75,10 +76,11 @@ def create_app(engine: sa.Engine) -> FastAPI:
         return updated
 
     @app.get("/tax/{year}")
-    def tax_year(year: int) -> dict[str, Any]:
+    def tax_year(year: int, since: date = date.min, until: date = date.max) -> dict[str, Any]:
+        """`since`/`until` limit income to one bank's custody period, for its certificate."""
         try:
             result = tax.assess(scalable.tax_transactions(load_rows()),
-                                load_settings().sparerpauschbetrag).year(year)
+                                load_settings().sparerpauschbetrag, since, until).year(year)
         except ValueError as error:  # e.g. a sell without its buy in the imported history
             raise HTTPException(422, str(error)) from error
         return {k: str(v) for k, v in dataclasses.asdict(result).items()}

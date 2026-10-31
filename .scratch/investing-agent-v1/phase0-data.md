@@ -30,14 +30,18 @@ Status: done (2026-10-31)
 4. **Foreign withholding tax is credited** (10.28 in 2025), so the engine needs the Quellensteuer credit.
 5. The 2022 certificate lists a second Baader account number (2291683). Its transactions may not be in this CSV.
 
-### First replay through the tax engine (rough, throwaway script)
-2025 stock gains: ours 4,229.90 vs certified 3,668.99, about €560 apart. Likely causes, to fix in the importer slice:
-- BYD bonus shares not handled
-- ETF vs stock classification by name heuristic
-- the possible second Baader account
-- foreign withholding not separated from dividends
+### Reconciliation with the 2025 certificates (importer slice, 2026-10-31)
+Through the API, with income limited to each bank's custody period (Baader until 2025-12-05, Scalable Capital Bank from 2025-12-06):
 
-Replaying the history end to end works once splits and ISIN changes are applied.
+| | Ours | Certificate | Gap |
+|---|---|---|---|
+| Baader: stock gains (line 8) | 3,664.99 | 3,668.99 | €4.00 (0.1%) |
+| Baader: all capital income (line 7) | 3,852.68 | 3,878.47 | €25.79 |
+| Scalable Bank: all capital income | −95.05 (stock loss −98.10 carried) | 3.26 | losses carried, not shown on the certificate |
+
+Per sale, our gains match the gain implied by Scalable's withheld tax almost to the cent (gain = tax ÷ 26.375%, once the allowance is used up).
+
+The remaining ~€22 in non-stock income is probably foreign withholding tax on dividends. It isn't fully visible in the CSV, so it's tracked together with the withholding-tax credit work. 2022 shows a similar small gap (€1.93 vs €10.09).
 
 ## 2. Data vendors
 

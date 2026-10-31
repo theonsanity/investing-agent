@@ -96,6 +96,8 @@ class YearTax:
     tax_due: Decimal
     stock_losses_carried: Decimal  # Aktienverlusttopf at year end
     general_losses_carried: Decimal  # allgemeiner Verlusttopf at year end
+    stock_gains: Decimal = ZERO  # net stock sale gains of the year (certificate line 8)
+    capital_income: Decimal = ZERO  # all income after Teilfreistellung (certificate line 7)
 
 
 class TaxAssessment:
@@ -138,6 +140,15 @@ class _Ledger:
     lots: defaultdict[str, deque[_Lot]] = field(default_factory=lambda: defaultdict(deque))
     income: defaultdict[int, _YearIncome] = field(
         default_factory=lambda: defaultdict(_YearIncome))
+    # Income is only counted inside this window (one bank's custody period);
+    # lots are always tracked, because a custody transfer carries the cost basis over.
+    since: date = date.min
+    until: date = date.max
+
+    def _income(self, tx: Transaction) -> _YearIncome:
+        if self.since <= tx.on <= self.until:
+            return self.income[tx.on.year]
+        return _YearIncome()  # outside the window: computed, then discarded
 
     def book(self, tx: Transaction) -> Decimal:
         """Apply one transaction; return a sale's gain before Teilfreistellung, else 0."""
@@ -163,7 +174,7 @@ class _Ledger:
         if tx.kind is Kind.SELL:
             gain = tx.quantity * tx.price - tx.fee - self._consume_fifo(tx)
             if tx.asset is AssetClass.STOCK:
-                self.income[tx.on.year].stock += gain
+                self._income(tx).stock += gain
                 return gain
         else:
             gain = tx.price
@@ -174,7 +185,7 @@ class _Ledger:
                 for lot in lots:
                     lot.taxed_in_advance += tx.price * lot.quantity / held
 
-        self.income[tx.on.year].general += gain * (1 - tx.asset.teilfreistellung)
+        self._income(tx).general += gain * (1 - tx.asset.teilfreistellung)
         return gain if tx.kind is Kind.SELL else Decimal(0)
 
     def _consume_fifo(self, tx: Transaction) -> Decimal:
@@ -207,8 +218,9 @@ class _Ledger:
 _SAME_DAY_ORDER = {Kind.BUY: 0, Kind.ADJUSTMENT: 1, Kind.CONVERSION: 1}
 
 
-def _ledger(transactions: Sequence[Transaction]) -> _Ledger:
-    ledger = _Ledger()
+def _ledger(transactions: Sequence[Transaction], since: date = date.min,
+            until: date = date.max) -> _Ledger:
+    ledger = _Ledger(since=since, until=until)
     # Within a day: buys, then splits and ISIN changes (effective at the open), then the
     # rest. Export order within a day isn't reliable, and FIFO still matches a same-day
     # sell against older lots before a same-day buy.
@@ -217,9 +229,11 @@ def _ledger(transactions: Sequence[Transaction]) -> _Ledger:
     return ledger
 
 
-def assess(transactions: Sequence[Transaction],
-           allowance: Decimal = SPARERPAUSCHBETRAG) -> TaxAssessment:
-    income = _ledger(transactions).income
+def assess(transactions: Sequence[Transaction], allowance: Decimal = SPARERPAUSCHBETRAG,
+           since: date = date.min, until: date = date.max) -> TaxAssessment:
+    """Tax per year. `since`/`until` restrict the income to one bank's custody period,
+    so the result can be compared with that bank's certificate."""
+    income = _ledger(transactions, since, until).income
     years = {}
     stock_losses = general_losses = Decimal(0)
     for year in range(min(income, default=0), max(income, default=-1) + 1):
@@ -234,7 +248,9 @@ def assess(transactions: Sequence[Transaction],
         kapest = _cents(taxable * KAPEST_RATE)
         soli = _cents(kapest * SOLI_RATE, ROUND_DOWN)
         years[year] = YearTax(year, _cents(taxable), _cents(allowance_used), kapest + soli,
-                              _cents(stock_losses), _cents(general_losses))
+                              _cents(stock_losses), _cents(general_losses),
+                              _cents(income[year].stock),
+                              _cents(income[year].stock + income[year].general))
     return TaxAssessment(years)
 
 
