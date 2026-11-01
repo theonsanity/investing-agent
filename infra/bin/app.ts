@@ -14,4 +14,6 @@ new InvestingAgentStack(app, 'InvestingAgent', {
   alertEmail: 'demironur004@gmail.com',
   // Monthly cost alarms: about 0.5% and 1% of the portfolio per year (concept §7), in USD.
   budgetsUsd: [32, 65],
+  // Monthly alarm for the AI analyst alone (Claude on Amazon Bedrock).
+  bedrockBudgetUsd: 30,
 })

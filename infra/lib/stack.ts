@@ -21,6 +21,7 @@ import * as targets from 'aws-cdk-lib/aws-scheduler-targets'
 export interface InvestingAgentProps extends StackProps {
   alertEmail: string
   budgetsUsd: number[]
+  bedrockBudgetUsd: number
 }
 
 /**
@@ -208,6 +209,21 @@ export class InvestingAgentStack extends Stack {
         }],
       })
     }
+
+    // A separate alarm for the AI analyst's spend (Amazon Bedrock only), expected ~$3-10/month.
+    new budgets.CfnBudget(this, 'BedrockBudget', {
+      budget: {
+        budgetName: `investing-agent-bedrock-${props.bedrockBudgetUsd}usd`,
+        budgetType: 'COST',
+        timeUnit: 'MONTHLY',
+        budgetLimit: { amount: props.bedrockBudgetUsd, unit: 'USD' },
+        costFilters: { Service: ['Amazon Bedrock'] },
+      },
+      notificationsWithSubscribers: [{
+        notification: { notificationType: 'ACTUAL', comparisonOperator: 'GREATER_THAN', threshold: 100 },
+        subscribers: [{ subscriptionType: 'EMAIL', address: props.alertEmail }],
+      }],
+    })
 
     new CfnOutput(this, 'Url', { value: appUrl })
     new CfnOutput(this, 'UserPoolId', { value: users.userPoolId })
