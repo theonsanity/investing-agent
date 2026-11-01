@@ -1,10 +1,16 @@
 """Market data kept in Postgres. Screens read only from here; the source (Yahoo and friends)
-is asked once per instrument and then by the refresh job, never while a screen waits."""
+is asked once per instrument and then by the refresh jobs, never while a screen waits.
+
+Reads go through an in-memory copy of all stored instruments, loaded in a few queries and
+kept for CACHE_FOR: through the RDS Data API every query is a network round trip, and a
+screen like the risk view asks for hundreds of price series.
+"""
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import Decimal
@@ -14,45 +20,96 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent.market import Fundamentals, MarketData
-from investing_agent.store import market_closes, market_fundamentals, market_info
+from investing_agent.store import market_fundamentals, market_series
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
-BATCH = 250  # rows per insert: the RDS Data API caps a statement at 65,536 characters
+CACHE_FOR = 600.0  # seconds; the refresh jobs run in another process
+PAGE = 20  # instruments per query: a Data API response is capped at 1 MB
+
+
+@dataclasses.dataclass
+class _Series:
+    closes: dict[date, Decimal]
+    sector: str | None
+    earnings: list[date]
 
 
 class StoredMarket:
     def __init__(self, engine: sa.Engine, source: MarketData,
                  history_start: date = date(2021, 1, 1)) -> None:
         self.engine, self.source, self.history_start = engine, source, history_start
+        self._series: dict[str, _Series] = {}
+        self._fundamentals: dict[str, Fundamentals | None] = {}
+        self._loaded_at = -CACHE_FOR
+
+    # Reads -----------------------------------------------------------------------------
 
     def daily_closes(self, isin: str, start: date, end: date) -> dict[date, Decimal]:
-        self._ensure(isin)
-        with self.engine.connect() as db:
-            rows = db.execute(sa.select(market_closes.c.on, market_closes.c.close)
-                              .where(market_closes.c.isin == isin,
-                                     market_closes.c.on.between(start, end)))
-            return {on: Decimal(close) for on, close in rows}
+        return {d: p for d, p in self._get(isin).closes.items() if start <= d <= end}
 
     def earnings_dates(self, isin: str) -> list[date]:
-        info = self._ensure(isin)
-        return [date.fromisoformat(d) for d in info.earnings.split(",") if d]
+        return self._get(isin).earnings
 
     def sector(self, isin: str) -> str | None:
-        sector: str | None = self._ensure(isin).sector
-        return sector
+        return self._get(isin).sector
 
     def fundamentals(self, isin: str) -> Fundamentals | None:
-        with self.engine.connect() as db:
-            stored = db.execute(sa.select(market_fundamentals.c.data)
-                                .where(market_fundamentals.c.isin == isin)).scalar()
-        if stored is None:
+        self._load()
+        if isin not in self._fundamentals:
             return self._fetch_fundamentals(isin)
-        return _from_json(stored)
+        return self._fundamentals[isin]
+
+    def _get(self, isin: str) -> _Series:
+        self._load()
+        if isin not in self._series:
+            self._fetch(isin, self.history_start)
+        return self._series[isin]
+
+    def _load(self) -> None:
+        if time.monotonic() - self._loaded_at < CACHE_FOR:
+            return
+        with self.engine.connect() as db:
+            isins = [i for (i,) in db.execute(sa.select(market_series.c.isin))]
+            companies = [i for (i,) in db.execute(sa.select(market_fundamentals.c.isin))]
+            series: dict[str, _Series] = {}
+            for page in _pages(isins):
+                for row in db.execute(sa.select(market_series)
+                                      .where(market_series.c.isin.in_(page))):
+                    series[row.isin] = _series_from_row(row.closes, row.sector, row.earnings)
+            fundamentals: dict[str, Fundamentals | None] = {}
+            for page in _pages(companies):
+                for isin, data in db.execute(sa.select(market_fundamentals)
+                                             .where(market_fundamentals.c.isin.in_(page))):
+                    fundamentals[isin] = _from_json(data)
+        self._series, self._fundamentals = series, fundamentals
+        self._loaded_at = time.monotonic()
+
+    # Writes (refresh jobs, and the first look at a new instrument) ----------------------
+
+    def refresh(self, isins: Iterable[str]) -> None:
+        """Fetch what is new since the last stored close, plus a week of overlap."""
+        self._load()
+        for isin in sorted(set(isins)):
+            known = self._series.get(isin)
+            last = max(known.closes) if known and known.closes else None
+            self._fetch(isin, (last - OVERLAP) if last else self.history_start)
 
     def refresh_fundamentals(self, isins: Iterable[str]) -> None:
         """Weekly: statements change quarterly, estimates more often but slowly."""
         for isin in sorted(set(isins)):
             self._fetch_fundamentals(isin)
+
+    def _fetch(self, isin: str, start: date) -> None:
+        closes = dict(self._series[isin].closes) if isin in self._series else {}
+        closes.update(self.source.daily_closes(isin, start, date.max))
+        entry = _Series(closes, self.source.sector(isin), self.source.earnings_dates(isin))
+        values = {"closes": json.dumps({d.isoformat(): str(p) for d, p in sorted(closes.items())}),
+                  "sector": entry.sector,
+                  "earnings": ",".join(d.isoformat() for d in entry.earnings)}
+        with self.engine.begin() as db:
+            db.execute(insert(market_series).values(isin=isin, **values)
+                       .on_conflict_do_update(index_elements=["isin"], set_=values))
+        self._series[isin] = entry
 
     def _fetch_fundamentals(self, isin: str) -> Fundamentals | None:
         found = self.source.fundamentals(isin)
@@ -60,44 +117,24 @@ class StoredMarket:
         with self.engine.begin() as db:
             db.execute(insert(market_fundamentals).values(isin=isin, data=data)
                        .on_conflict_do_update(index_elements=["isin"], set_={"data": data}))
+        self._fundamentals[isin] = found
         return found
 
-    def refresh(self, isins: Iterable[str]) -> None:
-        """Fetch what is new since the last stored close, plus a week of overlap."""
-        for isin in sorted(set(isins)):
-            with self.engine.connect() as db:
-                last = db.execute(sa.select(sa.func.max(market_closes.c.on))
-                                  .where(market_closes.c.isin == isin)).scalar()
-            self._fetch(isin, (last - OVERLAP) if last else self.history_start)
 
-    def _ensure(self, isin: str) -> sa.Row[tuple[str, str | None, str]]:
-        for _ in range(2):
-            with self.engine.connect() as db:
-                info = db.execute(sa.select(market_info).where(market_info.c.isin == isin)).first()
-            if info is not None:
-                return info
-            self._fetch(isin, self.history_start)
-        raise RuntimeError(f"market data for {isin} could not be stored")
+def _pages(items: list[str]) -> list[list[str]]:
+    return [items[i:i + PAGE] for i in range(0, len(items), PAGE)]
 
-    def _fetch(self, isin: str, start: date) -> None:
-        closes = self.source.daily_closes(isin, start, date.max)
-        earnings = ",".join(d.isoformat() for d in self.source.earnings_dates(isin))
-        sector = self.source.sector(isin)
-        with self.engine.begin() as db:
-            rows = [{"isin": isin, "on": on, "close": close} for on, close in closes.items()]
-            for start_at in range(0, len(rows), BATCH):
-                statement = insert(market_closes).values(rows[start_at:start_at + BATCH])
-                db.execute(statement.on_conflict_do_update(
-                    index_elements=["isin", "on"], set_={"close": statement.excluded.close}))
-            values = {"isin": isin, "sector": sector, "earnings": earnings}
-            db.execute(insert(market_info).values(**values).on_conflict_do_update(
-                index_elements=["isin"], set_={"sector": sector, "earnings": earnings}))
+
+def _series_from_row(closes: str, sector: str | None, earnings: str) -> _Series:
+    return _Series({date.fromisoformat(d): Decimal(p) for d, p in json.loads(closes).items()},
+                   sector, [date.fromisoformat(d) for d in earnings.split(",") if d])
 
 
 def _from_json(text: str) -> Fundamentals | None:
     raw: dict[str, Any] | None = json.loads(text)
     if raw is None:
         return None
+
     def number(value: str | None) -> Decimal | None:
         return None if value is None else Decimal(value)
 
