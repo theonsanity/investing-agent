@@ -10,6 +10,7 @@ from decimal import Decimal as D
 
 from fastapi.testclient import TestClient
 
+from investing_agent import universe as universe_rules
 from investing_agent.market import Listing
 
 from .conftest import FakeClock, FakeMarket, FakeVenues, Outbox, scalable_csv, upload
@@ -130,3 +131,30 @@ def test_the_weekly_briefing_lists_new_candidates(
 
     client.put(f"/watchlist/{ASML}")
     assert client.get("/briefing").json()["candidates"] == []
+
+
+def test_a_data_outage_stops_the_batch_and_leaves_the_work_for_the_next(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
+    """Yahoo rate-limits after thousands of requests: every lookup comes back empty. A long run
+    of empty answers is an outage, not that many companies without data."""
+    many = [f"NL{n:010d}" for n in range(universe_rules.GIVE_UP + 5)]
+    venues.isins = set(many) | {SMALL}
+    market.listings = {isin: Listing(isin, True, ("X",)) for isin in many}
+    market.listings[SMALL] = Listing("Small Co", True, ("SMLL",))
+    market.caps = {SMALL: D("2e9")}  # every other cap lookup fails
+    clock.now = SATURDAY
+    run(client, "universe-list")
+
+    assert run(client, "universe") == {"classified": len(many) + 1, "capped": 0, "scored": 0}
+
+    market.caps = {isin: D("2e9") for isin in many} | {SMALL: D("2e9")}
+    assert run(client, "universe")["capped"] == len(many) + 1
+    market.caps = {}
+    scored = run(client, "universe")["scored"]
+    assert scored == 0  # no fundamentals or prices for anyone: try again next batch
+    market.companies = {isin: replace(STRONG, name=isin) for isin in many}
+    for isin in many:
+        market.set_closes(isin, rising())
+    assert run(client, "universe")["scored"] == len(many) + 1  # Small Co really has no data
+    small = client.get("/screener", params={"min_total": 0}).json()
+    assert {r["name"]: r["gate"] for r in small}["Small Co"] == "not_enough_data"

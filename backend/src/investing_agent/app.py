@@ -696,16 +696,27 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                 c.listed, c.stock, sa.or_(c.capped_on.is_(None),
                                           c.capped_on <= today - universe.CAP_EVERY))
                 .order_by(c.capped_on.nulls_first(), c.isin)))
+
+        def save(rows: list[dict[str, Any]], count: str) -> None:
+            with engine.begin() as db:
+                for row in rows:
+                    db.execute(sa.update(instruments).where(c.isin == row["isin"]).values(**row))
+            done[count] += len(rows)
+            rows.clear()
+
+        misses: list[dict[str, Any]] = []  # empty answers, saved once a lookup succeeds again
         for isin, tickers in todo_caps:
             if time.monotonic() > deadline:
                 return done
             source.remember(isin, tuple(t for t in (tickers or "").split(",") if t))
             cap = source.market_cap(isin)
             source.forget(isin)
-            with engine.begin() as db:
-                db.execute(sa.update(instruments).where(c.isin == isin)
-                           .values(market_cap=cap, capped_on=today))
-            done["capped"] += 1
+            misses.append({"isin": isin, "market_cap": cap, "capped_on": today})
+            if cap is not None:
+                save(misses, "capped")
+            elif len(misses) >= universe.GIVE_UP:
+                return done
+        save(misses, "capped")
 
         with engine.connect() as db:
             eligible = sa.or_(c.market_cap >= universe.MIN_CAP, c.isin.in_(sorted(mine)))
@@ -728,18 +739,21 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             source.forget(isin)
             peers = medians.get(company.sector or "") if company else None
             score = scores.score(company, peers or scores.Peers(None, None))
-            values = {"total": score.total, "gate": score.gate, "trend": scores.trend(closes),
-                      "axes": json.dumps({a: score.axis(a) for a in scores.AXES}),
-                      "sector": company.sector if company else None,
-                      "pe": company.pe if company else None,
-                      "revenue_cagr": scores.revenue_cagr(company) if company else None,
-                      "scored_on": today}
-            if company:
-                values["name"] = company.name or None
-            with engine.begin() as db:
-                db.execute(sa.update(instruments).where(c.isin == isin).values(
-                    **{k: v for k, v in values.items() if k != "name" or v}))
-            done["scored"] += 1
+            row = {"isin": isin, "total": score.total, "gate": score.gate,
+                   "trend": scores.trend(closes),
+                   "axes": json.dumps({a: score.axis(a) for a in scores.AXES}),
+                   "sector": company.sector if company else None,
+                   "pe": company.pe if company else None,
+                   "revenue_cagr": scores.revenue_cagr(company) if company else None,
+                   "scored_on": today}
+            if company and company.name:
+                row["name"] = company.name
+            misses.append(row)
+            if company or closes:
+                save(misses, "scored")
+            elif len(misses) >= universe.GIVE_UP:
+                return done
+        save(misses, "scored")
         return done
 
     def screened(gate: str | None = None, min_total: int = 0, sector: str | None = None,

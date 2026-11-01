@@ -13,6 +13,7 @@ CAP_EVERY = timedelta(days=28)
 SCORE_EVERY = timedelta(days=6)
 BUDGET = 13 * 60  # seconds per batch: the jobs Lambda stops at 15 minutes
 CLASSIFY_BATCH = 100
+GIVE_UP = 100  # empty answers in a row mean an outage or rate limit (longest real gap: 27 stocks)
 CANDIDATE_TOTAL = 22  # a clear opportunity: this score or more, quality gate passed, trend up
 CANDIDATES = 5
 

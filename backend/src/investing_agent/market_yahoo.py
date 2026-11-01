@@ -100,7 +100,8 @@ class YahooMarket:
             try:
                 info = yf.Ticker(ticker).fast_info
                 cap, currency = _decimal(info["marketCap"]), info["currency"]
-            except Exception:  # noqa: BLE001 - yfinance raises many kinds
+            except Exception as error:  # noqa: BLE001 - yfinance raises many kinds
+                log.warning("Yahoo market cap for %s failed: %s", ticker, error)
                 continue
             if cap is None or cap <= 0:
                 continue
