@@ -79,11 +79,15 @@ export class InvestingAgentStack extends Stack {
       database.grantDataApiAccess(fn)
       return fn
     }
-    const api = backend('Api', 'investing_agent.aws.api', Duration.seconds(29))
     const jobs = backend('Jobs', 'investing_agent.aws.jobs', Duration.minutes(15), {
       ALERT_EMAIL_FROM: props.alertEmail,
       ALERT_EMAIL_TO: props.alertEmail,
     })
+    // The API starts the jobs in the background after an upload, so new stocks get prices.
+    const api = backend('Api', 'investing_agent.aws.api', Duration.seconds(29), {
+      JOBS_FUNCTION_NAME: jobs.functionName,
+    })
+    jobs.grantInvoke(api)
 
     // Email: the SES identity already exists and is verified in this account (created outside
     // this stack), so it is referenced, not created.

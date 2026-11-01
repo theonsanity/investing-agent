@@ -67,6 +67,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError('The backend is not reachable. Start it with: uv run python -m investing_agent.dev')
   }
   if (response.status === 401) throw new SignedOut('Your session expired.')
+  if (response.status === 503 || response.status === 504) {
+    throw new ApiError('The database was asleep and is waking up. Reload in a few seconds.')
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = body?.detail

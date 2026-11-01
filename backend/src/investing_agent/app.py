@@ -39,6 +39,7 @@ class Settings(BaseModel):
 
 
 STALE_AFTER = timedelta(days=7)
+UPLOAD_BATCH = 100  # rows per insert; keeps each statement under the Data API's size cap
 
 
 class AlertStep(BaseModel):
@@ -59,8 +60,10 @@ def _percent(value: Decimal | None) -> str | None:
 
 
 def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogSender(),
-               clock: Callable[[], datetime] = datetime.now) -> FastAPI:
-    """`source` is where market data comes from; screens read it from Postgres only."""
+               clock: Callable[[], datetime] = datetime.now,
+               on_upload: Callable[[], None] | None = None) -> FastAPI:
+    """`source` is where market data comes from; screens read it from Postgres only.
+    `on_upload` runs after an import, e.g. to start the market data refresh in the background."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
 
@@ -77,13 +80,17 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         except (ValueError, UnicodeDecodeError) as error:
             raise HTTPException(400, str(error)) from error
         new = 0
+        values = [dataclasses.asdict(row) for row in parsed.rows]
         with engine.begin() as db:
             db.execute(insert(uploads).values(at=clock()))
-            for row in parsed.rows:
-                inserted = db.execute(insert(broker_rows).values(**dataclasses.asdict(row))
+            # In batches: one round trip per row is too slow through the RDS Data API.
+            for start in range(0, len(values), UPLOAD_BATCH):
+                inserted = db.execute(insert(broker_rows).values(values[start:start + UPLOAD_BATCH])
                                       .on_conflict_do_nothing(index_elements=["reference"])
-                                      .returning(broker_rows.c.reference)).first()
-                new += inserted is not None
+                                      .returning(broker_rows.c.reference)).all()
+                new += len(inserted)
+        if on_upload is not None:
+            on_upload()
         return {"new": new, "duplicates": len(parsed.rows) - new, "ignored": parsed.ignored,
                 "rejected": [dataclasses.asdict(r) for r in parsed.rejected],
                 "unknown_types": parsed.unknown_types}
