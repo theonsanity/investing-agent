@@ -186,7 +186,8 @@ export class InvestingAgentStack extends Stack {
           budgetType: 'COST',
           timeUnit: 'MONTHLY',
           budgetLimit: { amount: limit, unit: 'USD' },
-          costFilters: { TagKeyValue: ['user:Project$investing-agent'] },
+          // Whole-account spend: this is an organization member account, and only the
+          // management account can activate tags for cost filters.
         },
         notificationsWithSubscribers: [{
           notification: { notificationType: 'ACTUAL', comparisonOperator: 'GREATER_THAN', threshold: 100 },
