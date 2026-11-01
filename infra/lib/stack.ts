@@ -120,6 +120,11 @@ export class InvestingAgentStack extends Stack {
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts', 'earnings-preview'])
     run('WeeklyBriefing', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-market', 'refresh-fundamentals', 'weekly-briefing'])
+    // Screener universe: the tradable list on a weekday evening (gettex keeps its files for a
+    // day, so none exist at weekends), then Saturday-night batches of 13 minutes that classify,
+    // check market caps and score the whole universe before the briefing.
+    run('UniverseList', { ...berlin, minute: '30', hour: '21', weekDay: 'TUE' }, ['universe-list'])
+    run('UniverseBatches', { ...berlin, minute: '*/15', hour: '0-6', weekDay: 'SAT' }, ['universe'])
 
     // Earnings watcher: every 5 minutes while US companies publish results (before the US open
     // and after the close, Berlin time). Off by default: the evening run switches it on only

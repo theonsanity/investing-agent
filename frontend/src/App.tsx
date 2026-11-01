@@ -12,12 +12,14 @@ import Uploads from './screens/Uploads'
 import Analyze from './screens/Analyze'
 import JournalScreen from './screens/Journal'
 import Weekly from './screens/Weekly'
+import Ideas from './screens/Ideas'
 
 const SCREENS = {
   overview: { label: 'Overview', render: () => <Overview /> },
   weekly: { label: 'This week', render: () => <Weekly /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
   analyze: { label: 'Analyze', render: () => <Analyze /> },
+  ideas: { label: 'Ideas', render: () => <Ideas /> },
   audit: { label: 'Trading audit', render: () => <AuditScreen /> },
   plan: { label: 'Monthly plan', render: () => <PlanScreen /> },
   journal: { label: 'Journal', render: () => <JournalScreen /> },

@@ -66,6 +66,17 @@ export default function Weekly() {
                 : <p className="state">Nothing crossed your limits.</p>}
             </section>
 
+            <section aria-labelledby="candidates">
+              <div className="section-head"><h2 id="candidates">New candidates</h2><span className="count">score 22+, quality gate passed, uptrend, not held or watched</span></div>
+              {b.candidates.length ? (
+                <table>
+                  <tbody>{b.candidates.map((c) => (
+                    <tr key={c.isin}><td><a href={`#analyze/${c.isin}`}>{c.name ?? c.isin}</a></td><td className="muted">{c.sector ?? '–'}</td><td className="num">{c.total}/30</td></tr>
+                  ))}</tbody>
+                </table>
+              ) : <p className="state">None this week. The <a href="#ideas">Ideas</a> screen lists everything scored.</p>}
+            </section>
+
             <section aria-labelledby="ahead">
               <div className="section-head"><h2 id="ahead">Reports next week</h2><span className="count">holdings and watchlist</span></div>
               {b.ahead.length ? (

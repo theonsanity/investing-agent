@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -19,7 +19,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent.market import EarningsEvent, Fundamentals, MarketData, NewsItem, Release
+from investing_agent.market import (EarningsEvent, Fundamentals, Listing, MarketData, NewsItem,
+                                    Release)
 from investing_agent.store import market_events, market_fundamentals, market_series
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
@@ -64,6 +65,19 @@ class StoredMarket:
     def earnings_release(self, isin: str, since: datetime) -> Release | None:
         """Read fresh from the source, like headlines."""
         return self.source.earnings_release(isin, since)
+
+    # The universe is stored by the app itself (instruments table), not cached here.
+    def describe(self, isins: Sequence[str]) -> dict[str, Listing]:
+        return self.source.describe(isins)
+
+    def remember(self, isin: str, tickers: tuple[str, ...]) -> None:
+        self.source.remember(isin, tickers)
+
+    def market_cap(self, isin: str) -> Decimal | None:
+        return self.source.market_cap(isin)
+
+    def forget(self, isin: str) -> None:
+        self.source.forget(isin)
 
     def fundamentals(self, isin: str) -> Fundamentals | None:
         self._load()

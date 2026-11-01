@@ -98,6 +98,25 @@ market_events = sa.Table(
     sa.Column("events", sa.Text, nullable=False),
 )
 
+instruments = sa.Table(
+    "instruments", metadata,  # the screener's universe: ISINs tradable on gettex/Xetra
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("listed", sa.Boolean, nullable=False),  # in the latest tradable list
+    sa.Column("stock", sa.Boolean),  # None until classified
+    sa.Column("name", sa.Text),
+    sa.Column("tickers", sa.Text),  # comma-separated, as the market data source found them
+    sa.Column("market_cap", sa.Numeric),  # EUR
+    sa.Column("capped_on", sa.Date),
+    sa.Column("sector", sa.Text),
+    sa.Column("total", sa.Integer),
+    sa.Column("gate", sa.Text),
+    sa.Column("trend", sa.Text),
+    sa.Column("axes", sa.Text),  # JSON
+    sa.Column("pe", sa.Numeric),  # for sector medians
+    sa.Column("revenue_cagr", sa.Numeric),
+    sa.Column("scored_on", sa.Date),
+)
+
 briefing_state = sa.Table(
     "briefing_state", metadata,  # score and trend per stock at the last weekly briefing
     sa.Column("isin", sa.Text, primary_key=True),

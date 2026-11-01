@@ -75,6 +75,12 @@ def text(b: dict[str, Any], benchmark: str) -> str:
     if b["ahead"]:
         sections.append("Reports next week:\n" + "\n".join(
             f"- {a['name']}: {a['when']}" for a in b["ahead"]))
+    if b.get("candidates"):
+        sections.append("New candidates (not held or watched):\n" + "\n".join(
+            f"- {c['name']} ({c['isin']}): {c['total']}/30, trend {c['trend']}"
+            + (f", {c['sector']}" if c["sector"] else "")
+            + (f", €{Decimal(c['market_cap']) / 10**9:,.0f} bn" if c["market_cap"] else "")
+            for c in b["candidates"]))
     if b["tax"]:
         t = b["tax"]
         sections.append(f"Tax: Sparerpauschbetrag left for {t['year']}: "

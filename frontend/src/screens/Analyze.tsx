@@ -10,7 +10,7 @@ const GATE: Record<Scored['gate'], string> = {
   fail: 'Fails the quality gate: kept out of buy suggestions',
   not_enough_data: 'Not enough data to judge',
 }
-const TREND: Record<string, string> = { up: 'Uptrend', down: 'Downtrend', sideways: 'Sideways' }
+export const TREND: Record<string, string> = { up: 'Uptrend', down: 'Downtrend', sideways: 'Sideways' }
 
 export function ScoreCell({ row }: { row: Pick<Scored, 'total' | 'gate'> }) {
   return (

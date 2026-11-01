@@ -5,6 +5,7 @@ A production adapter and the test fake implement this protocol.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -18,6 +19,14 @@ class EarningsEvent:
     when: datetime  # UTC, naive
     eps_estimate: Decimal | None
     eps_reported: Decimal | None  # None until reported
+
+
+@dataclass(frozen=True)
+class Listing:
+    """What an ISIN is, from an identifier lookup: only stocks enter the universe."""
+    name: str
+    stock: bool
+    tickers: tuple[str, ...]  # how the market data source finds it again
 
 
 @dataclass(frozen=True)
@@ -93,6 +102,22 @@ class MarketData(Protocol):
 
     def earnings_release(self, isin: str, since: datetime) -> Release | None:
         """The earnings press release published since `since` (UTC), if any."""
+        ...
+
+    def describe(self, isins: Sequence[str]) -> dict[str, Listing]:
+        """What each ISIN is; ISINs the lookup failed for are missing (try again later)."""
+        ...
+
+    def remember(self, isin: str, tickers: tuple[str, ...]) -> None:
+        """Tickers an earlier describe() found, so they aren't looked up again."""
+        ...
+
+    def market_cap(self, isin: str) -> Decimal | None:
+        """Market capitalisation in EUR."""
+        ...
+
+    def forget(self, isin: str) -> None:
+        """Drop what is cached for this ISIN (the universe passes thousands through)."""
         ...
 
 

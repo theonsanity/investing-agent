@@ -12,6 +12,7 @@ import io
 import logging
 import re
 import time
+from collections.abc import Sequence
 from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree
 from datetime import date, datetime
@@ -20,8 +21,8 @@ from decimal import Decimal
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import (EarningsEvent, Fundamentals, NewsItem, Release, Series,
-                                    close_on_or_before)
+from investing_agent.market import (EarningsEvent, Fundamentals, Listing, NewsItem, Release,
+                                    Series, close_on_or_before)
 from investing_agent.sec import Edgar
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,9 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 OPENFIGI = "https://api.openfigi.com/v3/mapping"
 ECB_USD = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata"
 XETRA_COMPOSITE = "GR"  # OpenFIGI's German composite code; Yahoo lists it as <ticker>.DE
+FIGI_BATCH = 10  # jobs per OpenFIGI request without an API key
+FIGI_PAUSE = 2.5  # seconds between requests: the free tier allows 25 a minute
+STOCK_TYPES = {"Common Stock", "Depositary Receipt"}  # OpenFIGI securityType2
 
 
 class YahooMarket:
@@ -43,30 +47,74 @@ class YahooMarket:
         self._fundamentals_cache: dict[str, Fundamentals | None] = {}
         self._fx: dict[date, Decimal] = {}
 
-    def _tickers(self, isin: str) -> tuple[str, ...] | None:
-        """German listing (EUR) and US listing (USD), whichever exist; None if the lookup
-        failed (network or rate limit), so callers don't cache a false "no data"."""
-        if isin in self._ticker_cache:
-            return self._ticker_cache[isin]
+    def _figi(self, isins: Sequence[str]) -> list[list[dict[str, str]]] | None:
+        """OpenFIGI's listings for each ISIN (in order); None if the lookup failed."""
         response = None
         for _ in range(10):  # free tier: 25 requests a minute, answers 429 beyond that
             try:
-                response = requests.post(OPENFIGI, timeout=30,
-                                         json=[{"idType": "ID_ISIN", "idValue": isin}])
+                response = requests.post(OPENFIGI, timeout=30, json=[
+                    {"idType": "ID_ISIN", "idValue": isin} for isin in isins])
             except requests.RequestException as error:
-                log.warning("OpenFIGI lookup for %s failed: %s", isin, error)
+                log.warning("OpenFIGI lookup for %s failed: %s", isins[0], error)
                 return None
             if response.status_code != 429:
                 break
             time.sleep(7)  # ten tries span the one-minute window
         if response is None or not response.ok:
             return None
-        data = response.json()[0].get("data", [])
-        german = sorted({d["ticker"] + ".DE" for d in data
-                         if d.get("exchCode") == XETRA_COMPOSITE})
-        us = sorted({d["ticker"].replace("/", "-") for d in data if d.get("exchCode") == "US"})
-        self._ticker_cache[isin] = (*german[:1], *us[:1])
+        return [entry.get("data", []) for entry in response.json()]
+
+    def _tickers(self, isin: str) -> tuple[str, ...] | None:
+        """German listing (EUR) and US listing (USD), whichever exist; None if the lookup
+        failed (network or rate limit), so callers don't cache a false "no data"."""
+        if isin in self._ticker_cache:
+            return self._ticker_cache[isin]
+        found = self._figi([isin])
+        if found is None:
+            return None
+        self._ticker_cache[isin] = _listing_tickers(found[0])
         return self._ticker_cache[isin]
+
+    def describe(self, isins: Sequence[str]) -> dict[str, Listing]:
+        result: dict[str, Listing] = {}
+        for start in range(0, len(isins), FIGI_BATCH):
+            batch = isins[start:start + FIGI_BATCH]
+            found = self._figi(batch)
+            if found is None:
+                break
+            for isin, data in zip(batch, found):
+                stock = any(d.get("securityType2") in STOCK_TYPES and d.get("marketSector")
+                            == "Equity" for d in data)
+                result[isin] = Listing(data[0].get("name", isin) if data else isin, stock,
+                                       _listing_tickers(data))
+            time.sleep(FIGI_PAUSE)
+        return result
+
+    def remember(self, isin: str, tickers: tuple[str, ...]) -> None:
+        self._ticker_cache[isin] = tickers
+
+    def market_cap(self, isin: str) -> Decimal | None:
+        """From the US listing when there is one (Yahoo knows its share count best),
+        converted at the latest ECB rate; otherwise from the German listing in EUR."""
+        for ticker in (self._tickers(isin) or ())[::-1]:
+            try:
+                info = yf.Ticker(ticker).fast_info
+                cap, currency = _decimal(info["marketCap"]), info["currency"]
+            except Exception:  # noqa: BLE001 - yfinance raises many kinds
+                continue
+            if cap is None or cap <= 0:
+                continue
+            if currency == "EUR":
+                return cap
+            fx = self._usd_per_eur()
+            if currency == "USD" and fx:
+                return cap / fx[max(fx)]
+        return None
+
+    def forget(self, isin: str) -> None:
+        for cache in (self._ticker_cache, self._history_cache, self._earnings_cache,
+                      self._sector_cache, self._fundamentals_cache):
+            cache.pop(isin, None)
 
     def _usd_per_eur(self) -> dict[date, Decimal]:
         if not self._fx:
@@ -193,6 +241,12 @@ class YahooMarket:
     def earnings_release(self, isin: str, since: datetime) -> Release | None:
         us = tuple(t for t in self._tickers(isin) or () if not t.endswith(".DE"))
         return self.edgar.earnings_release(us, since) if self.edgar and us else None
+
+
+def _listing_tickers(data: list[dict[str, str]]) -> tuple[str, ...]:
+    german = sorted({d["ticker"] + ".DE" for d in data if d.get("exchCode") == XETRA_COMPOSITE})
+    us = sorted({d["ticker"].replace("/", "-") for d in data if d.get("exchCode") == "US"})
+    return (*german[:1], *us[:1])
 
 
 GOOGLE_NEWS = "https://news.google.com/rss/search"

@@ -48,6 +48,11 @@ export type Scored = {
   total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
   trend: 'up' | 'down' | 'sideways' | null; flags: string[]
 }
+export type Screened = {
+  isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
+  total: number; gate: Scored['gate']; trend: Scored['trend']; axes: Axes | null; scored_on: string
+  held: boolean; watched: boolean
+}
 export type Report = Scored & { checks: Check[] }
 export type JournalEntry = {
   id: number; on: string; isin: string; name: string; side: 'buy' | 'sell'
@@ -75,6 +80,7 @@ export type Briefing = {
   ahead: { isin: string; name: string; when: string }[]
   tax: { year: number; allowance_left: string; tax_due: string } | null
   summary: { on: string; text: string; focus: string[] } | null
+  candidates: Screened[]
 }
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
@@ -127,6 +133,7 @@ export const api = {
   }),
   performance: () => request<Performance>('/performance'),
   briefing: () => request<Briefing>('/briefing'),
+  screener: () => request<Screened[]>('/screener?limit=1000'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),

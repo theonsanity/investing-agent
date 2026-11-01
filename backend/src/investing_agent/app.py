@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -15,14 +16,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import (alerts, audit, briefing, earnings, journal, plan, risk, scalable,
-                             scores, tax)
+                             scores, tax, universe)
 from investing_agent.analyst import Analyst, MoveContext, PreviewContext, ResultsContext
 from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import (alert_steps, alert_thresholds, briefing_state, briefings,
-                                   broker_rows, paper_start,
+                                   broker_rows, instruments, paper_start,
                                    previewed, recommendations, reported, settings, trend_state, uploads,
                                    watchlist)
 
@@ -82,11 +83,13 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
                analyst: Analyst | None = None,
-               switch_watcher: Callable[[bool], None] | None = None) -> FastAPI:
+               switch_watcher: Callable[[bool], None] | None = None,
+               venues: universe.Venues | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to start the market data refresh in the background.
     `switch_watcher` turns the earnings watcher's schedule on or off, so it only runs (and
-    wakes the database) on days with a report."""
+    wakes the database) on days with a report. `venues` lists what is tradable, for the
+    screener's universe."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
 
@@ -636,6 +639,139 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["isin"], set_={"step": step}))
         return {"sent": [a.email.subject for a in found]}
 
+    def owned_or_watched(today: date) -> tuple[set[str], set[str]]:
+        held = {h.isin for h in scalable.holdings(load_rows(), today)
+                if h.asset is tax.AssetClass.STOCK}
+        return held, set(watched())
+
+    @app.post("/jobs/universe-list")
+    def universe_list() -> dict[str, Any]:
+        """Weekly: what is tradable now. New ISINs wait to be classified; ISINs gone from the
+        lists leave the screener (holdings and watchlist always stay)."""
+        found = venues.tradable() if venues else None
+        if found is None:
+            return {"listed": 0, "new": 0, "delisted": 0}
+        held, watching = owned_or_watched(clock().date())
+        found |= held | watching
+        with engine.begin() as db:
+            known = {isin: listed for isin, listed in db.execute(
+                sa.select(instruments.c.isin, instruments.c.listed))}
+            new = [{"isin": i, "listed": True} for i in sorted(found - set(known))]
+            for start in range(0, len(new), 1000):  # the Data API caps statement size
+                db.execute(insert(instruments).values(new[start:start + 1000]))
+            gone = [i for i, listed in known.items() if listed and i not in found]
+            back = [i for i, listed in known.items() if not listed and i in found]
+            for isins, listed in ((gone, False), (back, True)):
+                for start in range(0, len(isins), 1000):
+                    db.execute(sa.update(instruments).values(listed=listed)
+                               .where(instruments.c.isin.in_(isins[start:start + 1000])))
+        return {"listed": len(found), "new": len(new), "delisted": len(gone)}
+
+    @app.post("/jobs/universe")
+    def universe_batch() -> dict[str, Any]:
+        """One time-boxed batch of universe work, most urgent first: classify new ISINs, then
+        market caps older than a month, then scores older than a week."""
+        deadline = time.monotonic() + universe.BUDGET
+        today = clock().date()
+        held, watching = owned_or_watched(today)
+        mine = held | watching
+        done = {"classified": 0, "capped": 0, "scored": 0}
+        c = instruments.c
+
+        with engine.connect() as db:
+            todo = [i for (i,) in db.execute(sa.select(c.isin).where(c.listed, c.stock.is_(None))
+                                             .order_by(c.isin))]
+        for start in range(0, len(todo), universe.CLASSIFY_BATCH):
+            if time.monotonic() > deadline:
+                return done
+            found = source.describe(todo[start:start + universe.CLASSIFY_BATCH])
+            with engine.begin() as db:
+                for isin, listing in found.items():
+                    db.execute(sa.update(instruments).where(c.isin == isin).values(
+                        stock=listing.stock, name=listing.name, tickers=",".join(listing.tickers)))
+            done["classified"] += len(found)
+
+        with engine.connect() as db:
+            todo_caps = list(db.execute(sa.select(c.isin, c.tickers).where(
+                c.listed, c.stock, sa.or_(c.capped_on.is_(None),
+                                          c.capped_on <= today - universe.CAP_EVERY))
+                .order_by(c.capped_on.nulls_first(), c.isin)))
+        for isin, tickers in todo_caps:
+            if time.monotonic() > deadline:
+                return done
+            source.remember(isin, tuple(t for t in (tickers or "").split(",") if t))
+            cap = source.market_cap(isin)
+            source.forget(isin)
+            with engine.begin() as db:
+                db.execute(sa.update(instruments).where(c.isin == isin)
+                           .values(market_cap=cap, capped_on=today))
+            done["capped"] += 1
+
+        with engine.connect() as db:
+            eligible = sa.or_(c.market_cap >= universe.MIN_CAP, c.isin.in_(sorted(mine)))
+            todo_scores = list(db.execute(sa.select(c.isin, c.tickers).where(
+                c.listed, c.stock, eligible,
+                sa.or_(c.scored_on.is_(None), c.scored_on <= today - universe.SCORE_EVERY))
+                .order_by(c.scored_on.nulls_first(), c.market_cap.desc().nulls_last())))
+            medians = {sector: scores.Peers(pe, growth) for sector, pe, growth in db.execute(
+                sa.select(c.sector,
+                          sa.func.percentile_cont(0.5).within_group(c.pe).filter(c.pe > 0),
+                          sa.func.percentile_cont(0.5).within_group(c.revenue_cagr))
+                .where(c.scored_on.is_not(None), c.sector.is_not(None))
+                .group_by(c.sector).having(sa.func.count() > scores.MIN_PEERS))}
+        for isin, tickers in todo_scores:
+            if time.monotonic() > deadline:
+                return done
+            source.remember(isin, tuple(t for t in (tickers or "").split(",") if t))
+            company = source.fundamentals(isin)
+            closes = source.daily_closes(isin, today - timedelta(days=400), today)
+            source.forget(isin)
+            peers = medians.get(company.sector or "") if company else None
+            score = scores.score(company, peers or scores.Peers(None, None))
+            values = {"total": score.total, "gate": score.gate, "trend": scores.trend(closes),
+                      "axes": json.dumps({a: score.axis(a) for a in scores.AXES}),
+                      "sector": company.sector if company else None,
+                      "pe": company.pe if company else None,
+                      "revenue_cagr": scores.revenue_cagr(company) if company else None,
+                      "scored_on": today}
+            if company:
+                values["name"] = company.name or None
+            with engine.begin() as db:
+                db.execute(sa.update(instruments).where(c.isin == isin).values(
+                    **{k: v for k, v in values.items() if k != "name" or v}))
+            done["scored"] += 1
+        return done
+
+    def screened(gate: str | None = None, min_total: int = 0, sector: str | None = None,
+                 trend: str | None = None, limit: int = 300) -> list[dict[str, Any]]:
+        held, watching = owned_or_watched(clock().date())
+        c = instruments.c
+        query = sa.select(instruments).where(
+            c.listed, c.stock, c.scored_on.is_not(None), c.total >= min_total,
+            sa.or_(c.market_cap >= universe.MIN_CAP, c.isin.in_(sorted(held | watching))))
+        if gate:
+            query = query.where(c.gate == gate)
+        if sector:
+            query = query.where(c.sector == sector)
+        if trend:
+            query = query.where(c.trend == trend)
+        with engine.connect() as db:
+            rows = db.execute(query.order_by(c.total.desc(), c.market_cap.desc().nulls_last())
+                              .limit(limit)).all()
+        return [{"isin": r.isin, "name": r.name, "country": r.isin[:2], "sector": r.sector,
+                 "market_cap": None if r.market_cap is None else f"{r.market_cap:.0f}",
+                 "total": r.total, "gate": r.gate, "trend": r.trend,
+                 "axes": json.loads(r.axes) if r.axes else None,
+                 "scored_on": r.scored_on.isoformat(), "held": r.isin in held,
+                 "watched": r.isin in watching} for r in rows]
+
+    @app.get("/screener")
+    def screener(gate: str | None = None, min_total: int = 0, sector: str | None = None,
+                 trend: str | None = None, limit: int = Query(300, le=1000)
+                 ) -> list[dict[str, Any]]:
+        """The universe ranked by score; holdings and watchlist are marked."""
+        return screened(gate, min_total, sector, trend, limit)
+
     def week_briefing(today: date) -> dict[str, Any]:
         start, end = briefing.week(today)
         current = load_settings()
@@ -711,6 +847,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "movers": movers, "changes": changes, "risks": risks,
             "ahead": [{k: v for k, v in a.items() if k != "at"} for a in ahead],
             "tax": tax_line,
+            "candidates": [r for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up")
+                           if not r["held"] and not r["watched"]][:universe.CANDIDATES],
             "summary": None if summary is None else {
                 "on": summary.on.isoformat(), "text": summary.summary,
                 "focus": json.loads(summary.focus)},
@@ -750,5 +888,6 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
                       "refresh-fundamentals": refresh_fundamentals,
                       "earnings-preview": earnings_preview, "earnings-watch": earnings_watch,
-                      "weekly-briefing": weekly_briefing}
+                      "weekly-briefing": weekly_briefing, "universe-list": universe_list,
+                      "universe": universe_batch}
     return app

@@ -17,7 +17,9 @@ from investing_agent.app import create_app
 from investing_agent.analyst import (MoveContext, MoveView, PreviewContext, PreviewView,
                                      ResultsContext, ResultsView, WeeklyView)
 from investing_agent.mail import Email
-from investing_agent.market import EarningsEvent, Fundamentals, NewsItem, Release
+from collections.abc import Sequence
+
+from investing_agent.market import EarningsEvent, Fundamentals, Listing, NewsItem, Release
 from investing_agent.store import metadata
 
 
@@ -39,6 +41,10 @@ class FakeMarket:
         self.headlines: dict[str, list[NewsItem]] = {}
         self.events: dict[str, list[EarningsEvent]] = {}
         self.releases: dict[str, Release] = {}
+        self.listings: dict[str, Listing] = {}
+        self.caps: dict[str, Decimal] = {}
+        self.described: list[str] = []
+        self.remembered: dict[str, tuple[str, ...]] = {}
         self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
@@ -58,6 +64,20 @@ class FakeMarket:
         found = self.releases.get(isin)
         return found if found and found.published >= since else None
 
+    def describe(self, isins: Sequence[str]) -> dict[str, Listing]:
+        self.described += isins
+        return {i: self.listings.get(i, Listing(i, False, ())) for i in isins}
+
+    def remember(self, isin: str, tickers: tuple[str, ...]) -> None:
+        self.remembered[isin] = tickers
+
+    def market_cap(self, isin: str) -> Decimal | None:
+        return self.caps.get(isin)
+
+    def forget(self, isin: str) -> None:
+        pass
+
+
     def sector(self, isin: str) -> str | None:
         return self.sectors.get(isin)
 
@@ -67,6 +87,15 @@ class FakeMarket:
     def news(self, isin: str) -> list[NewsItem]:
         return self.headlines.get(isin, [])
 
+
+class FakeVenues:
+    """The ISINs tradable on Scalable's venues, set by each test."""
+
+    def __init__(self) -> None:
+        self.isins: set[str] | None = set()
+
+    def tradable(self) -> set[str] | None:
+        return self.isins
 
 class FakeAnalyst:
     """Answers with a fixed view (or None, like a refusal or an outage) and keeps what it saw."""
@@ -128,6 +157,11 @@ def market() -> FakeMarket:
 
 
 @pytest.fixture
+def venues() -> FakeVenues:
+    return FakeVenues()
+
+
+@pytest.fixture
 def watcher() -> list[bool]:
     """Each time the app switches the earnings watcher on (True) or off (False)."""
     return []
@@ -150,11 +184,11 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           analyst: FakeAnalyst, watcher: list[bool]) -> TestClient:
+           analyst: FakeAnalyst, watcher: list[bool], venues: FakeVenues) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
     return TestClient(create_app(engine, market, outbox, clock, analyst=analyst,
-                                 switch_watcher=watcher.append))
+                                 switch_watcher=watcher.append, venues=venues))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"
