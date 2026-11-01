@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
+import pytest
 from fastapi.testclient import TestClient
 
 from investing_agent import universe as universe_rules
@@ -158,3 +159,24 @@ def test_a_data_outage_stops_the_batch_and_leaves_the_work_for_the_next(
     assert run(client, "universe")["scored"] == len(many) + 1  # Small Co really has no data
     small = client.get("/screener", params={"min_total": 0}).json()
     assert {r["name"]: r["gate"] for r in small}["Small Co"] == "not_enough_data"
+
+
+def test_one_stock_that_fails_does_not_stop_the_others(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    universe(market, venues)
+    clock.now = SATURDAY
+    run(client, "universe-list")
+    closes = market.daily_closes
+
+    def broken(isin: str, start: date, end: date) -> dict[date, D]:
+        if isin == ASML:
+            raise ArithmeticError("bad data from the source")
+        return closes(isin, start, end)
+
+    monkeypatch.setattr(market, "daily_closes", broken)
+    assert run(client, "universe")["scored"] == 1
+    assert [r["name"] for r in client.get("/screener").json()] == ["Adobe"]
+
+    monkeypatch.setattr(market, "daily_closes", closes)
+    assert run(client, "universe")["scored"] == 1  # the failed one is tried again

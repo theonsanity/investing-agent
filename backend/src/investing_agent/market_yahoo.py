@@ -148,7 +148,7 @@ class YahooMarket:
             if frame is None or frame.empty or len(frame) <= len(best):
                 continue
             closes = {ts.date(): Decimal(str(round(float(c), 4)))
-                      for ts, c in frame["Close"].items()}
+                      for ts, c in frame["Close"].dropna().items()}
             if not ticker.endswith(".DE"):
                 fx = self._usd_per_eur()
                 closes = {d: p / rate for d, p in closes.items()

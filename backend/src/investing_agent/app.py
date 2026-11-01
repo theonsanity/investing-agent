@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -28,6 +29,7 @@ from investing_agent.store import (alert_steps, alert_thresholds, backtests, bri
                                    previewed, recommendations, reported, settings, trend_state, uploads,
                                    watchlist)
 
+log = logging.getLogger(__name__)
 
 
 class Settings(BaseModel):
@@ -735,18 +737,23 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             if time.monotonic() > deadline:
                 return done
             source.remember(isin, tuple(t for t in (tickers or "").split(",") if t))
-            company = source.fundamentals(isin)
-            closes = source.daily_closes(isin, today - timedelta(days=400), today)
-            source.forget(isin)
-            peers = medians.get(company.sector or "") if company else None
-            score = scores.score(company, peers or scores.Peers(None, None))
-            row = {"isin": isin, "total": score.total, "gate": score.gate,
-                   "trend": scores.trend(closes),
-                   "axes": json.dumps({a: score.axis(a) for a in scores.AXES}),
-                   "sector": company.sector if company else None,
-                   "pe": company.pe if company else None,
-                   "revenue_cagr": scores.revenue_cagr(company) if company else None,
-                   "scored_on": today}
+            try:
+                company = source.fundamentals(isin)
+                closes = source.daily_closes(isin, today - timedelta(days=400), today)
+                peers = medians.get(company.sector or "") if company else None
+                score = scores.score(company, peers or scores.Peers(None, None))
+                row = {"isin": isin, "total": score.total, "gate": score.gate,
+                       "trend": scores.trend(closes),
+                       "axes": json.dumps({a: score.axis(a) for a in scores.AXES}),
+                       "sector": company.sector if company else None,
+                       "pe": company.pe if company else None,
+                       "revenue_cagr": scores.revenue_cagr(company) if company else None,
+                       "scored_on": today}
+            except Exception:  # noqa: BLE001 - bad data for one stock must not stop the others
+                log.exception("Scoring %s failed", isin)
+                continue
+            finally:
+                source.forget(isin)
             if company and company.name:
                 row["name"] = company.name
             misses.append(row)
