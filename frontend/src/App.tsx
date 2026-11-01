@@ -13,6 +13,7 @@ import Analyze from './screens/Analyze'
 import JournalScreen from './screens/Journal'
 import Weekly from './screens/Weekly'
 import Ideas from './screens/Ideas'
+import Evidence from './screens/Evidence'
 
 const SCREENS = {
   overview: { label: 'Overview', render: () => <Overview /> },
@@ -20,6 +21,7 @@ const SCREENS = {
   holdings: { label: 'Holdings', render: () => <Holdings /> },
   analyze: { label: 'Analyze', render: () => <Analyze /> },
   ideas: { label: 'Ideas', render: () => <Ideas /> },
+  evidence: { label: 'Evidence', render: () => <Evidence /> },
   audit: { label: 'Trading audit', render: () => <AuditScreen /> },
   plan: { label: 'Monthly plan', render: () => <PlanScreen /> },
   journal: { label: 'Journal', render: () => <JournalScreen /> },

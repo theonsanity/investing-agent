@@ -131,6 +131,12 @@ briefings = sa.Table(
     sa.Column("focus", sa.Text, nullable=False),  # JSON list
 )
 
+backtests = sa.Table(
+    "backtests", metadata,  # results of each run of the backtests, for the dashboard
+    sa.Column("run_on", sa.Date, primary_key=True),
+    sa.Column("results", sa.Text, nullable=False),  # JSON
+)
+
 reported = sa.Table(
     "reported", metadata,  # earnings reports already covered in a post-earnings email
     sa.Column("isin", sa.Text, primary_key=True),

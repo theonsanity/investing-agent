@@ -22,7 +22,8 @@ from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.market_store import StoredMarket
-from investing_agent.store import (alert_steps, alert_thresholds, briefing_state, briefings,
+from investing_agent.store import (alert_steps, alert_thresholds, backtests, briefing_state,
+                                   briefings,
                                    broker_rows, instruments, paper_start,
                                    previewed, recommendations, reported, settings, trend_state, uploads,
                                    watchlist)
@@ -785,6 +786,18 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                  ) -> list[dict[str, Any]]:
         """The universe ranked by score; holdings and watchlist are marked."""
         return screened(gate, min_total, sector, trend, limit)
+
+    @app.get("/backtests")
+    def latest_backtest() -> dict[str, Any] | None:
+        """The newest backtest results. Always indicative: prices of delisted companies are
+        missing, so they are evidence to read and switch no suggestions on."""
+        with engine.connect() as db:
+            row = db.execute(sa.select(backtests).order_by(backtests.c.run_on.desc())
+                             .limit(1)).first()
+        if row is None:
+            return None
+        return {"run_on": row.run_on.isoformat(), "indicative_only": True,
+                **json.loads(row.results)}
 
     def week_briefing(today: date) -> dict[str, Any]:
         start, end = briefing.week(today)

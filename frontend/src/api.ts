@@ -82,6 +82,26 @@ export type Briefing = {
   summary: { on: string; text: string; focus: string[] } | null
   candidates: Screened[]
 }
+export type BacktestHeld = {
+  events: number; median_return: number; median_excess: number; beat_benchmark: number; worst_tenth: number
+}
+export type BacktestGroup = {
+  events: number; months: Record<string, BacktestHeld>
+  recovered_12m: number | null; recovered_24m: number | null; median_days_to_recover: number | null
+  by_year: Record<string, number>
+}
+export type BacktestPortfolio = {
+  years: number; cagr: number; cagr_after_tax: number; cagr_after_tax_range: [number, number]
+  benchmark_cagr: number; benchmark_cagr_after_tax: number; tax_drag_pct_a_year: number
+  turnover: number; trades_per_year: number; average_invested: number
+  max_drawdown: number; benchmark_max_drawdown: number
+}
+export type Backtest = {
+  run_on: string; indicative_only: true; period: [string, string]
+  universe: { tickers: number; with_filings: number; with_prices: number; with_events: number }
+  beliefs: Record<string, Record<string, BacktestGroup>>
+  portfolios: Record<string, BacktestPortfolio>
+}
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -134,6 +154,7 @@ export const api = {
   performance: () => request<Performance>('/performance'),
   briefing: () => request<Briefing>('/briefing'),
   screener: () => request<Screened[]>('/screener?limit=1000'),
+  backtests: () => request<Backtest | null>('/backtests'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
