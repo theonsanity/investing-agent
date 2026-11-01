@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -13,13 +14,15 @@ from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import alerts, audit, earnings, journal, plan, risk, scalable, scores, tax
+from investing_agent import (alerts, audit, briefing, earnings, journal, plan, risk, scalable,
+                             scores, tax)
 from investing_agent.analyst import Analyst, MoveContext, PreviewContext, ResultsContext
 from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.market_store import StoredMarket
-from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, paper_start,
+from investing_agent.store import (alert_steps, alert_thresholds, briefing_state, briefings,
+                                   broker_rows, paper_start,
                                    previewed, recommendations, reported, settings, trend_state, uploads,
                                    watchlist)
 
@@ -633,7 +636,119 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["isin"], set_={"step": step}))
         return {"sent": [a.email.subject for a in found]}
 
+    def week_briefing(today: date) -> dict[str, Any]:
+        start, end = briefing.week(today)
+        current = load_settings()
+        rows = load_rows()
+        view = risk.assess(rows, market, current.limits(), end)
+
+        def close(isin: str, day: date) -> Decimal | None:
+            return close_on_or_before(market.daily_closes(isin, day - timedelta(days=10), day), day)
+
+        moves, before, after = [], Decimal(0), Decimal(0)
+        for p in view.positions:
+            then, now = close(p.isin, start), close(p.isin, end)
+            if then and now:
+                before += p.quantity * then
+                after += p.quantity * now
+                moves.append(((now / then - 1) * 100, p, p.quantity * now))
+        moves.sort(key=lambda m: m[0], reverse=True)
+        movers = [{"isin": p.isin, "name": p.name, "value": _money(value),
+                   "change_pct": _percent(move)} for move, p, value in moves]
+        bench_then, bench_now = close(current.benchmark_isin, start), close(current.benchmark_isin, end)
+
+        stocks = scored(end)
+        with engine.connect() as db:
+            last = {r.isin: r for r in db.execute(sa.select(briefing_state))}
+            summary = db.execute(sa.select(briefings).order_by(briefings.c.on.desc())
+                                 .limit(1)).first()
+        changes = []
+        for row in stocks:
+            for event in market.earnings_events(row["isin"]):
+                result = earnings.eps_result(event)
+                if result and start < earnings.local(event).date() <= today:
+                    changes.append({"isin": row["isin"], "name": row["name"],
+                                    "what": f"reported {result}"})
+            old = last.get(row["isin"])
+            if old and old.trend and row["trend"] and old.trend != row["trend"]:
+                changes.append({"isin": row["isin"], "name": row["name"],
+                                "what": f"trend turned {row['trend']} (was {old.trend})"})
+            if old and old.total is not None and old.total != row["total"]:
+                changes.append({"isin": row["isin"], "name": row["name"],
+                                "what": f"score {old.total} → {row['total']}/30"})
+
+        risks = [briefing.risk_sentence(w) for w in view.warnings]
+        risks += [f"{r['name']}: strong fundamentals ({r['total']}/30) but a falling trend."
+                  for r in stocks if r["held"] and r["flags"]]
+        risks += [f"{r['name']} fails the quality gate (score {r['total']}/30)."
+                  for r in stocks if r["held"] and r["gate"] == "fail"]
+        uploaded = last_upload()
+        if uploaded and clock() - uploaded > STALE_AFTER:
+            risks.append(f"Holdings last updated {(clock().date() - uploaded.date()).days} days "
+                         "ago; upload a fresh Scalable export.")
+
+        window = set(earnings.next_trading_days(today, briefing.AHEAD))
+        ahead = sorted(({"isin": r["isin"], "name": r["name"], "at": e.when,
+                         "when": briefing.when(e)}
+                        for r in stocks for e in market.earnings_events(r["isin"])
+                        if earnings.local(e).date() in window), key=lambda a: a["at"])
+        try:
+            year = tax.assess(scalable.tax_transactions(rows), current.sparerpauschbetrag
+                              ).year(today.year)
+            tax_line: dict[str, Any] | None = {
+                "year": today.year, "tax_due": _money(year.tax_due),
+                "allowance_left": _money(current.sparerpauschbetrag - year.allowance_used)}
+        except ValueError:  # e.g. a sell without its buy in the imported history
+            tax_line = None
+        return {
+            "week": {"start": start.isoformat(), "end": end.isoformat()},
+            "value": _money(view.total_value),
+            "change": _money(after - before) if before else None,
+            "change_pct": _percent((after / before - 1) * 100) if before else None,
+            "benchmark_pct": _percent((bench_now / bench_then - 1) * 100)
+            if bench_then and bench_now else None,
+            "drawdown": _percent(view.drawdown),
+            "movers": movers, "changes": changes, "risks": risks,
+            "ahead": [{k: v for k, v in a.items() if k != "at"} for a in ahead],
+            "tax": tax_line,
+            "summary": None if summary is None else {
+                "on": summary.on.isoformat(), "text": summary.summary,
+                "focus": json.loads(summary.focus)},
+            "_stocks": stocks,
+        }
+
+    def benchmark_label() -> str:
+        return "MSCI World" if load_settings().benchmark_isin == Settings().benchmark_isin \
+            else "the benchmark"
+
+    @app.get("/briefing")
+    def get_briefing() -> dict[str, Any]:
+        found = week_briefing(clock().date())
+        found.pop("_stocks")
+        return found
+
+    @app.post("/jobs/weekly-briefing")
+    def weekly_briefing() -> dict[str, Any]:
+        """Saturday morning: the week in one email; remembers scores and trends for next week."""
+        today = clock().date()
+        found = week_briefing(today)
+        stocks = found.pop("_stocks")
+        label = benchmark_label()
+        view = analyst.weekly(briefing.text(found, label)) if analyst else None
+        mailer.send(briefing.email(found, label, view))
+        with engine.begin() as db:
+            if view:
+                values = {"summary": view.summary, "focus": json.dumps(view.focus)}
+                db.execute(insert(briefings).values(on=today, **values)
+                           .on_conflict_do_update(index_elements=["on"], set_=values))
+            for row in stocks:
+                state = {"total": row["total"], "trend": row["trend"]}
+                db.execute(insert(briefing_state).values(isin=row["isin"], **state)
+                           .on_conflict_do_update(index_elements=["isin"], set_=state))
+        return {"sent": True}
+
     app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
                       "refresh-fundamentals": refresh_fundamentals,
-                      "earnings-preview": earnings_preview, "earnings-watch": earnings_watch}
+                      "earnings-preview": earnings_preview, "earnings-watch": earnings_watch,
+                      "weekly-briefing": weekly_briefing}
     return app

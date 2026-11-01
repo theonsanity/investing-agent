@@ -82,12 +82,21 @@ class ResultsView(BaseModel):
     risk: str = Field(description="One sentence: what would prove this view wrong.")
 
 
+class WeeklyView(BaseModel):
+    summary: str = Field(description="Two or three sentences: the week's big picture for this "
+                                     "portfolio, in plain words.")
+    focus: list[str] = Field(max_length=3, description="Up to three things worth a look this "
+                                                       "weekend, most important first.")
+
+
 class Analyst(Protocol):
     def explain_move(self, context: MoveContext) -> MoveView | None: ...
 
     def preview(self, context: PreviewContext) -> PreviewView | None: ...
 
     def results(self, context: ResultsContext) -> ResultsView | None: ...
+
+    def weekly(self, briefing: str) -> WeeklyView | None: ...
 
 
 SYSTEM = """You are a careful equity analyst writing for one private investor in Germany who \
@@ -125,7 +134,7 @@ def _results_prompt(c: ResultsContext) -> str:
             f"Recent headlines:\n{news}\n\nReview the quarter for the investor.")
 
 
-View = TypeVar("View", MoveView, PreviewView, ResultsView)
+View = TypeVar("View", MoveView, PreviewView, ResultsView, WeeklyView)
 
 
 class BedrockAnalyst:
@@ -146,6 +155,11 @@ class BedrockAnalyst:
     def results(self, context: ResultsContext) -> ResultsView | None:
         # The one that matters most: a decision may follow, so think a little more.
         return self._ask(_results_prompt(context), ResultsView, context.isin, effort="medium")
+
+    def weekly(self, briefing: str) -> WeeklyView | None:
+        return self._ask("This week's briefing for the investor's portfolio:\n\n"
+                         f"{briefing}\n\nSummarise the week and say what deserves a look.",
+                         WeeklyView, "the weekly briefing")
 
     def _ask(self, prompt: str, shape: type[View], isin: str,
              effort: Literal["low", "medium"] = "low") -> View | None:

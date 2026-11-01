@@ -11,9 +11,11 @@ import Tax from './screens/Tax'
 import Uploads from './screens/Uploads'
 import Analyze from './screens/Analyze'
 import JournalScreen from './screens/Journal'
+import Weekly from './screens/Weekly'
 
 const SCREENS = {
   overview: { label: 'Overview', render: () => <Overview /> },
+  weekly: { label: 'This week', render: () => <Weekly /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
   analyze: { label: 'Analyze', render: () => <Analyze /> },
   audit: { label: 'Trading audit', render: () => <AuditScreen /> },

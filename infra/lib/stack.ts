@@ -110,7 +110,8 @@ export class InvestingAgentStack extends Stack {
       resources: [`arn:aws:ses:${this.region}:${this.account}:identity/${props.alertEmail}`],
     }))
 
-    // Schedules, Berlin time: after the US close on trading days, and a weekly full refresh.
+    // Schedules, Berlin time: after the US close on trading days, and on Saturday morning a
+    // full refresh followed by the weekly briefing.
     const run = (id: string, cron: scheduler.CronOptionsWithTimezone, jobNames: string[]) =>
       new scheduler.Schedule(this, id, {
         schedule: scheduler.ScheduleExpression.cron(cron),
@@ -118,7 +119,7 @@ export class InvestingAgentStack extends Stack {
       })
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts', 'earnings-preview'])
-    run('WeeklyRefresh', { ...berlin, minute: '0', hour: '3', weekDay: 'SUN' }, ['refresh-market', 'refresh-fundamentals'])
+    run('WeeklyBriefing', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-market', 'refresh-fundamentals', 'weekly-briefing'])
 
     // Earnings watcher: every 5 minutes while US companies publish results (before the US open
     // and after the close, Berlin time). Off by default: the evening run switches it on only

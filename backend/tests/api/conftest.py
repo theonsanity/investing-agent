@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
 from investing_agent.analyst import (MoveContext, MoveView, PreviewContext, PreviewView,
-                                     ResultsContext, ResultsView)
+                                     ResultsContext, ResultsView, WeeklyView)
 from investing_agent.mail import Email
 from investing_agent.market import EarningsEvent, Fundamentals, NewsItem, Release
 from investing_agent.store import metadata
@@ -80,6 +80,7 @@ class FakeAnalyst:
         self.seen: list[MoveContext] = []
         self.previews: list[PreviewContext] = []
         self.reviewed: list[ResultsContext] = []
+        self.weekly_seen: list[str] = []
         self.results_view: ResultsView | None = ResultsView(
             summary="Cloud revenue grew 28%; margins widened.", revenue="beat",
             guidance="raised", miss="no miss", thesis="intact", action="hold",
@@ -96,6 +97,11 @@ class FakeAnalyst:
     def results(self, context: ResultsContext) -> ResultsView | None:
         self.reviewed.append(context)
         return self.results_view
+
+    def weekly(self, briefing: str) -> WeeklyView | None:
+        self.weekly_seen.append(briefing)
+        return WeeklyView(summary="A good week, led by Apple.",
+                          focus=["Apple's weight is above your limit."])
 
 
 class Outbox:

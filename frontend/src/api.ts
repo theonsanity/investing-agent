@@ -62,6 +62,20 @@ export type Performance = {
   benchmark: { isin: string; value: string | null }
   paper: { since: string; value: string } | null
 }
+export type Briefing = {
+  week: { start: string; end: string }
+  value: string
+  change: string | null
+  change_pct: string | null
+  benchmark_pct: string | null
+  drawdown: string | null
+  movers: { isin: string; name: string; value: string; change_pct: string }[]
+  changes: { isin: string; name: string; what: string }[]
+  risks: string[]
+  ahead: { isin: string; name: string; when: string }[]
+  tax: { year: number; allowance_left: string; tax_due: string } | null
+  summary: { on: string; text: string; focus: string[] } | null
+}
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -112,6 +126,7 @@ export const api = {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }),
   }),
   performance: () => request<Performance>('/performance'),
+  briefing: () => request<Briefing>('/briefing'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),

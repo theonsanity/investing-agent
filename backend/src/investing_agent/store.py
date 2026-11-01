@@ -98,6 +98,20 @@ market_events = sa.Table(
     sa.Column("events", sa.Text, nullable=False),
 )
 
+briefing_state = sa.Table(
+    "briefing_state", metadata,  # score and trend per stock at the last weekly briefing
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("total", sa.Integer),
+    sa.Column("trend", sa.Text),
+)
+
+briefings = sa.Table(
+    "briefings", metadata,  # the AI summary of each weekly briefing, for the dashboard
+    sa.Column("on", sa.Date, primary_key=True),
+    sa.Column("summary", sa.Text, nullable=False),
+    sa.Column("focus", sa.Text, nullable=False),  # JSON list
+)
+
 reported = sa.Table(
     "reported", metadata,  # earnings reports already covered in a post-earnings email
     sa.Column("isin", sa.Text, primary_key=True),
