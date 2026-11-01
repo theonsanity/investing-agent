@@ -19,7 +19,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent.market import Fundamentals, MarketData
+from investing_agent.market import Fundamentals, MarketData, NewsItem
 from investing_agent.store import market_fundamentals, market_series
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
@@ -52,6 +52,10 @@ class StoredMarket:
 
     def sector(self, isin: str) -> str | None:
         return self._get(isin).sector
+
+    def news(self, isin: str) -> list[NewsItem]:
+        """Headlines are read fresh from the source: they only matter on the day."""
+        return self.source.news(isin)
 
     def fundamentals(self, isin: str) -> Fundamentals | None:
         self._load()

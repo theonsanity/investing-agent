@@ -1,5 +1,5 @@
-"""Plain price alerts: an email each time a holding moves another full step (default 10%)
-away from my average buy price. Context-rich alerts with news come in Phase 3."""
+"""Price alerts: an email each time a holding moves another full step (default 10%) from my
+average buy price or the previous close. The app adds the analyst's view to each email."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_DOWN, Decimal
 
+from investing_agent.analyst import MoveView
 from investing_agent.mail import Email
 from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.scalable import BrokerRow, holdings, tax_transactions
@@ -20,6 +21,11 @@ class Alert:
     isin: str
     step: int  # whole thresholds away from the reference; sign = direction
     email: Email
+    name: str = ""
+    move: Decimal = Decimal(0)  # % from the reference
+    reference: str = ""
+    price: Decimal = Decimal(0)
+    shares: Decimal = Decimal(0)
 
 
 BUY_PRICE, PREVIOUS_CLOSE = "buy_price", "previous_close"
@@ -62,7 +68,8 @@ def check(rows: list[BrokerRow], market: MarketData, last_steps: dict[str, int],
                 f"{h.name} ({h.isin}) closed at {price:.2f} EUR on {today}.\n"
                 f"Reference: {base:.2f} EUR ({REFERENCE_TEXT[reference]}); "
                 f"you hold {h.quantity.normalize():f} shares.\n"
-                f"Alert step: every {threshold:.0f}%.")))
+                f"Alert step: every {threshold:.0f}%."),
+                h.name, move, REFERENCE_TEXT[reference], price, h.quantity))
     return alerts, steps
 
 
@@ -76,3 +83,19 @@ def emails(found: list[Alert], note: str = "") -> list[Email]:
         return [Email(a.email.subject, a.email.body + note) for a in found]
     lines = "\n".join(f"- {a.email.subject}" for a in found)
     return [Email(f"{len(found)} price alerts", lines + note)]
+
+
+DISCLAIMER = "\n\nNot financial advice: suggestions only, you decide."
+
+
+def with_view(alert: Alert, view: MoveView | None, tax_line: str) -> Alert:
+    """The alert email with the analyst's view (or a note that there is none) and the tax."""
+    if view is None:
+        analysis = "\n\nNo analysis available this time."
+    else:
+        analysis = (f"\n\nWhy: {view.why}\n"
+                    f"Thesis: {view.thesis}. Suggestion: {view.action}. {view.reason}\n"
+                    f"Risk to watch: {view.risk}")
+    body = alert.email.body + analysis + f"\n{tax_line}" + DISCLAIMER
+    return Alert(alert.isin, alert.step, Email(alert.email.subject, body), alert.name,
+                 alert.move, alert.reference, alert.price, alert.shares)

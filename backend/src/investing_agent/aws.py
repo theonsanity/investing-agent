@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from mangum import Mangum
 
+from investing_agent.analyst import BedrockAnalyst
 from investing_agent.app import create_app
 from investing_agent.config import berlin_now, engine_from_env, mailer_from_env
 from investing_agent.market_yahoo import YahooMarket
@@ -28,7 +29,8 @@ def _refresh_in_background() -> None:
             {"jobs": ["refresh-market", "refresh-fundamentals"]}))
 
 
-app = create_app(_engine, YahooMarket(), mailer_from_env(), berlin_now, _refresh_in_background)
+app = create_app(_engine, YahooMarket(), mailer_from_env(), berlin_now, _refresh_in_background,
+                 analyst=BedrockAnalyst())
 _handler = Mangum(app, api_gateway_base_path="/api", lifespan="off")
 _awake_until = 0.0
 _schema_ready = False

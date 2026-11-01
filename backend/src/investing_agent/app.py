@@ -14,11 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import alerts, audit, journal, plan, risk, scalable, scores, tax
+from investing_agent.analyst import Analyst, MoveContext
+from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, paper_start,
-                                   recommendations, settings, uploads, watchlist)
+                                   recommendations, settings, trend_state, uploads, watchlist)
 
 
 
@@ -70,7 +72,8 @@ def _percent(value: Decimal | None) -> str | None:
 
 def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogSender(),
                clock: Callable[[], datetime] = datetime.now,
-               on_upload: Callable[[], None] | None = None) -> FastAPI:
+               on_upload: Callable[[], None] | None = None,
+               analyst: Analyst | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to start the market data refresh in the background."""
     app = FastAPI(title="Investing Agent")
@@ -387,11 +390,33 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         market.refresh_fundamentals(isins)
         return {"refreshed": len(isins)}
 
+    def notify_trend_turns(today: date) -> None:
+        """Email when a stock flagged "strong but falling" turns up, then remember tonight's state."""
+        with engine.connect() as db:
+            before = {row.isin: row for row in db.execute(sa.select(trend_state))}
+        rows = scored(today)
+        for row in rows:
+            previous = before.get(row["isin"])
+            if (previous is not None and previous.strong_but_falling and row["trend"] == "up"
+                    and row["gate"] == "pass"):
+                mailer.send(Email(
+                    f"{row['name']}: trend turned up (was strong but falling)",
+                    f"{row['name']} ({row['isin']}) is now above its 50- and 200-day averages.\n"
+                    f"Fundamentals score {row['total']}/30, passing the quality gate.\n"
+                    "It was on your list to buy when the trend turned." + alerts.DISCLAIMER))
+        with engine.begin() as db:
+            for row in rows:
+                values = {"trend": row["trend"],
+                          "strong_but_falling": "strong_but_falling" in row["flags"]}
+                db.execute(insert(trend_state).values(isin=row["isin"], **values)
+                           .on_conflict_do_update(index_elements=["isin"], set_=values))
+
     @app.post("/jobs/price-alerts")
     def price_alerts() -> dict[str, Any]:
         """Daily job (scheduler): email holdings that moved another step from the buy price.
         Refreshes the held instruments' prices first."""
-        market.refresh(h.isin for h in scalable.holdings(load_rows(), clock().date()))
+        market.refresh({h.isin for h in scalable.holdings(load_rows(), clock().date())}
+                       | set(watched()))
         with engine.connect() as db:
             last = {isin: step for isin, step in db.execute(
                 sa.select(alert_steps.c.isin, alert_steps.c.step))}
@@ -410,8 +435,27 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             days = (clock().date() - uploaded.date()).days
             note = (f"\n\nNote: Holdings last updated {days} days ago. "
                     "Upload a fresh Scalable export if you traded since.")
+        today = clock().date()
+        if found and len(found) <= alerts.MAX_SEPARATE:  # a digest skips the analyst
+            events = scalable.tax_transactions(load_rows())
+            by_isin = {r["isin"]: r for r in scored(today)}
+            enriched = []
+            for alert in found:
+                row = by_isin.get(alert.isin)
+                score = ("no score" if row is None else
+                         f"{row['total']}/30, quality gate {row['gate']}, trend {row['trend']}")
+                view = analyst.explain_move(MoveContext(
+                    alert.name, alert.isin, alert.move, alert.reference, alert.price,
+                    alert.shares, score, market.news(alert.isin))) if analyst else None
+                sale = tax.simulate_sale(events, alert.isin, alert.shares, alert.price, today,
+                                         allowance=current.sparerpauschbetrag)
+                enriched.append(alerts.with_view(alert, view, (
+                    f"Selling all {alert.shares.normalize():f} shares now: tax €{sale.tax_due:,.2f}, "
+                    f"you keep €{sale.net_proceeds:,.2f}.")))
+            found = enriched
         for email in alerts.emails(found, note):
             mailer.send(email)
+        notify_trend_turns(today)
         with engine.begin() as db:
             # Positions sold since the last run start afresh if bought again.
             db.execute(sa.delete(alert_steps).where(alert_steps.c.isin.not_in(list(steps))))

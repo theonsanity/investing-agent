@@ -6,11 +6,19 @@ A production adapter and the test fake implement this protocol.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-Series = list[Decimal | None]  # one value per year in Fundamentals.years, oldest first
+Series = list[Decimal | None]
+
+
+@dataclass(frozen=True)
+class NewsItem:
+    published: datetime
+    title: str
+    publisher: str
+    summary: str  # one value per year in Fundamentals.years, oldest first
 
 
 @dataclass(frozen=True)
@@ -56,6 +64,10 @@ class MarketData(Protocol):
 
     def fundamentals(self, isin: str) -> Fundamentals | None:
         """Annual statements, estimates and ratios for a company; None for ETFs/unknown."""
+        ...
+
+    def news(self, isin: str) -> list[NewsItem]:
+        """Recent headlines about the company, newest first; empty if none."""
         ...
 
 

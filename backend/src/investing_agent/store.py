@@ -84,3 +84,10 @@ paper_start = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True),  # always 1
     sa.Column("on", sa.Date, nullable=False),
 )
+
+trend_state = sa.Table(
+    "trend_state", metadata,  # last evening's trend per scored stock, to notice turns
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("trend", sa.Text, nullable=True),
+    sa.Column("strong_but_falling", sa.Boolean, nullable=False),
+)

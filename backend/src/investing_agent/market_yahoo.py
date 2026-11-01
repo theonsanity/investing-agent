@@ -10,14 +10,17 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
 import time
-from datetime import date
+from email.utils import parsedate_to_datetime
+from xml.etree import ElementTree
+from datetime import date, datetime
 from decimal import Decimal
 
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import Fundamentals, Series, close_on_or_before
+from investing_agent.market import Fundamentals, NewsItem, Series, close_on_or_before
 
 log = logging.getLogger(__name__)
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -160,6 +163,61 @@ class YahooMarket:
                 break
         self._fundamentals_cache[isin] = found
         return found
+
+
+    def news(self, isin: str) -> list[NewsItem]:
+        """Recent Yahoo headlines from the primary listing; never cached (they age fast)."""
+        for ticker in (self._tickers(isin) or ())[::-1]:
+            try:
+                raw = yf.Ticker(ticker).news or []
+            except Exception as error:  # noqa: BLE001 - news is optional context
+                log.warning("Yahoo news for %s failed: %s", ticker, error)
+                continue
+            items = [item for entry in raw if (item := _news_item(entry)) is not None]
+            if items:
+                return sorted(items, key=lambda n: n.published, reverse=True)
+        company = self.fundamentals(isin)
+        return _google_news(company.name) if company else []
+
+
+GOOGLE_NEWS = "https://news.google.com/rss/search"
+LEGAL_SUFFIX = re.compile(r"[,.]?\s+(Inc|Corp|Corporation|Company|Co|Holdings?|Group|Ltd|Limited|"
+                          r"plc|AG|SE|N\.V|S\.A|A/S|AB|Class [A-C])\b\.?", re.IGNORECASE)
+
+
+def _google_news(company: str, days: int = 7) -> list[NewsItem]:
+    """Headlines from Google News RSS (free, no key) when Yahoo has none."""
+    name = LEGAL_SUFFIX.sub("", company).strip() or company
+    try:
+        response = requests.get(GOOGLE_NEWS, timeout=20, headers={"User-Agent": "Mozilla/5.0"},
+                                params={"q": f'"{name}" stock when:{days}d', "hl": "en-US",
+                                        "gl": "US", "ceid": "US:en"})
+        items = ElementTree.fromstring(response.text).findall(".//item")
+    except (requests.RequestException, ElementTree.ParseError) as error:
+        log.warning("Google News for %s failed: %s", name, error)
+        return []
+    news = []
+    for item in items[:30]:
+        title, when = item.findtext("title"), item.findtext("pubDate")
+        if title and when:
+            news.append(NewsItem(parsedate_to_datetime(when).replace(tzinfo=None), title,
+                                 item.findtext("source") or "", ""))
+    return sorted(news, key=lambda n: n.published, reverse=True)
+
+
+def _news_item(entry: dict[str, object]) -> NewsItem | None:
+    content = entry.get("content") if isinstance(entry.get("content"), dict) else entry
+    assert isinstance(content, dict)
+    title = content.get("title")
+    when = content.get("pubDate") or content.get("providerPublishTime")
+    if not title or not when:
+        return None
+    published = (datetime.fromtimestamp(when) if isinstance(when, (int, float))
+                 else datetime.fromisoformat(str(when).replace("Z", "+00:00")).replace(tzinfo=None))
+    provider = content.get("provider")
+    publisher = (provider.get("displayName") if isinstance(provider, dict)
+                 else content.get("publisher")) or ""
+    return NewsItem(published, str(title), str(publisher), str(content.get("summary") or ""))
 
 
 STATEMENT_ROWS = {

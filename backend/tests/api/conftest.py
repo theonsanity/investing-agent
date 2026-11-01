@@ -14,8 +14,9 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
+from investing_agent.analyst import MoveContext, MoveView
 from investing_agent.mail import Email
-from investing_agent.market import Fundamentals
+from investing_agent.market import Fundamentals, NewsItem
 from investing_agent.store import metadata
 
 
@@ -34,6 +35,7 @@ class FakeMarket:
         self.earnings: dict[str, list[date]] = {}
         self.sectors: dict[str, str] = {}
         self.companies: dict[str, Fundamentals] = {}
+        self.headlines: dict[str, list[NewsItem]] = {}
         self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
@@ -51,6 +53,25 @@ class FakeMarket:
 
     def fundamentals(self, isin: str) -> Fundamentals | None:
         return self.companies.get(isin)
+
+    def news(self, isin: str) -> list[NewsItem]:
+        return self.headlines.get(isin, [])
+
+
+class FakeAnalyst:
+    """Answers with a fixed view (or None, like a refusal or an outage) and keeps what it saw."""
+
+    def __init__(self) -> None:
+        self.view: MoveView | None = MoveView(
+            why="Quarterly results beat estimates and guidance was raised.",
+            thesis="intact", action="hold",
+            reason="The move reflects better earnings, not a broken story.",
+            risk="Guidance cut at the next report.")
+        self.seen: list[MoveContext] = []
+
+    def explain_move(self, context: MoveContext) -> MoveView | None:
+        self.seen.append(context)
+        return self.view
 
 
 class Outbox:
@@ -77,6 +98,11 @@ def market() -> FakeMarket:
 
 
 @pytest.fixture
+def analyst() -> FakeAnalyst:
+    return FakeAnalyst()
+
+
+@pytest.fixture
 def outbox() -> Outbox:
     return Outbox()
 
@@ -87,10 +113,11 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock) -> TestClient:
+def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
+           analyst: FakeAnalyst) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market, outbox, clock))
+    return TestClient(create_app(engine, market, outbox, clock, analyst=analyst))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"
