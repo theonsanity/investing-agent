@@ -8,7 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -58,10 +58,36 @@ class PreviewView(BaseModel):
                              "report that matter most for the investment thesis, each one short.")
 
 
+@dataclass(frozen=True)
+class ResultsContext:
+    name: str
+    isin: str
+    expected: str  # e.g. "EPS 4.72, revenue 96.6 bn"
+    reported: str  # e.g. "EPS 4.89 vs 4.72 expected (beat)", or "not in the data yet"
+    release: str  # press release text (trimmed), or "" when only numbers are known
+    score: str
+    headlines: list[NewsItem] = field(default_factory=list)
+
+
+class ResultsView(BaseModel):
+    summary: str = Field(description="Two or three sentences: what happened in the quarter.")
+    revenue: Literal["beat", "miss", "in line", "unknown"]
+    guidance: Literal["raised", "maintained", "cut", "not given"]
+    miss: Literal["no miss", "temporary", "guidance cut", "thesis-breaking"] = Field(
+        description="If results or guidance disappointed: temporary (one-off, timing, currency), "
+                    "a guidance cut, or thesis-breaking; otherwise 'no miss'.")
+    thesis: Literal["intact", "weakened", "broken", "unclear"]
+    action: Literal["hold", "add", "trim", "sell"]
+    reason: str = Field(description="One sentence: why that action.")
+    risk: str = Field(description="One sentence: what would prove this view wrong.")
+
+
 class Analyst(Protocol):
     def explain_move(self, context: MoveContext) -> MoveView | None: ...
 
     def preview(self, context: PreviewContext) -> PreviewView | None: ...
+
+    def results(self, context: ResultsContext) -> ResultsView | None: ...
 
 
 SYSTEM = """You are a careful equity analyst writing for one private investor in Germany who \
@@ -88,6 +114,20 @@ def _preview_prompt(c: PreviewContext) -> str:
             f"Recent headlines:\n{news}\n\nWhat should the investor watch in this report?")
 
 
+def _results_prompt(c: ResultsContext) -> str:
+    news = "\n".join(f"- {n.published:%Y-%m-%d %H:%M} {n.publisher}: {n.title}"
+                     for n in c.headlines[:10]) or "- (no recent headlines found)"
+    release = (f"Press release:\n<release>\n{c.release}\n</release>" if c.release
+               else "The press release isn't available; judge from the numbers and headlines.")
+    return (f"{c.name} ({c.isin}) just reported quarterly results. Analysts expected "
+            f"{c.expected}. Reported per the data source: {c.reported}. "
+            f"Fundamentals and trend before the report: {c.score}.\n{release}\n"
+            f"Recent headlines:\n{news}\n\nReview the quarter for the investor.")
+
+
+View = TypeVar("View", MoveView, PreviewView, ResultsView)
+
+
 class BedrockAnalyst:
     """Claude Opus 5.5 on Amazon Bedrock (InvokeModel, EU inference profile)."""
 
@@ -98,36 +138,23 @@ class BedrockAnalyst:
         self.model = model
 
     def explain_move(self, context: MoveContext) -> MoveView | None:
-        import anthropic
-
-        try:
-            response = self.client.messages.parse(
-                model=self.model,
-                max_tokens=4000,
-                system=SYSTEM,
-                output_config={"effort": "low"},
-                messages=[{"role": "user", "content": _move_prompt(context)}],
-                output_format=MoveView,
-            )
-        except anthropic.APIError as error:
-            log.warning("analyst unavailable for %s: %s", context.isin, error)
-            return None
-        if response.stop_reason != "end_turn" or response.parsed_output is None:
-            log.warning("analyst gave no view for %s: %s", context.isin, response.stop_reason)
-            return None
-        view: MoveView = response.parsed_output
-        return view
+        return self._ask(_move_prompt(context), MoveView, context.isin)
 
     def preview(self, context: PreviewContext) -> PreviewView | None:
         return self._ask(_preview_prompt(context), PreviewView, context.isin)
 
-    def _ask(self, prompt: str, shape: type[PreviewView], isin: str) -> PreviewView | None:
+    def results(self, context: ResultsContext) -> ResultsView | None:
+        # The one that matters most: a decision may follow, so think a little more.
+        return self._ask(_results_prompt(context), ResultsView, context.isin, effort="medium")
+
+    def _ask(self, prompt: str, shape: type[View], isin: str,
+             effort: Literal["low", "medium"] = "low") -> View | None:
         import anthropic
 
         try:
             response = self.client.messages.parse(
-                model=self.model, max_tokens=4000, system=SYSTEM,
-                output_config={"effort": "low"},
+                model=self.model, max_tokens=8000, system=SYSTEM,
+                output_config={"effort": effort},
                 messages=[{"role": "user", "content": prompt}], output_format=shape)
         except anthropic.APIError as error:
             log.warning("analyst unavailable for %s: %s", isin, error)
@@ -135,5 +162,5 @@ class BedrockAnalyst:
         if response.stop_reason != "end_turn" or response.parsed_output is None:
             log.warning("analyst gave no view for %s: %s", isin, response.stop_reason)
             return None
-        result: PreviewView = response.parsed_output
+        result: View = response.parsed_output
         return result

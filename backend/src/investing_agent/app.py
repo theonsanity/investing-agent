@@ -14,13 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import alerts, audit, earnings, journal, plan, risk, scalable, scores, tax
-from investing_agent.analyst import Analyst, MoveContext, PreviewContext
+from investing_agent.analyst import Analyst, MoveContext, PreviewContext, ResultsContext
 from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, paper_start,
-                                   previewed, recommendations, settings, trend_state, uploads,
+                                   previewed, recommendations, reported, settings, trend_state, uploads,
                                    watchlist)
 
 
@@ -58,6 +58,10 @@ class AlertStep(BaseModel):
     step: Decimal = Field(gt=0, le=100)  # % from the buy price per alert
 
 
+RELEASE_LEAD = timedelta(hours=12)  # a press release this long before the slot still counts
+RELEASE_CHARS = 40_000  # of the press release go to the analyst
+
+
 def _shares(quantity: Decimal) -> str:
     """10 → "10", 4.500 → "4.5" (plain normalize() would print 1E+1)."""
     return f"{quantity.normalize():f}"
@@ -74,9 +78,12 @@ def _percent(value: Decimal | None) -> str | None:
 def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogSender(),
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
-               analyst: Analyst | None = None) -> FastAPI:
+               analyst: Analyst | None = None,
+               switch_watcher: Callable[[bool], None] | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
-    `on_upload` runs after an import, e.g. to start the market data refresh in the background."""
+    `on_upload` runs after an import, e.g. to start the market data refresh in the background.
+    `switch_watcher` turns the earnings watcher's schedule on or off, so it only runs (and
+    wakes the database) on days with a report."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
 
@@ -412,10 +419,98 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                 db.execute(insert(trend_state).values(isin=row["isin"], **values)
                            .on_conflict_do_update(index_elements=["isin"], set_=values))
 
+    def reporting(today: date) -> tuple[list[earnings.Due], list[earnings.Due]]:
+        """Reports of held and watched stocks: today's not yet covered, and the next trading
+        day's."""
+        rows = load_rows()
+        names = scalable.readable_names(rows)
+        isins = {h.isin for h in scalable.holdings(rows, today)
+                 if h.asset is tax.AssetClass.STOCK} | set(watched())
+        tomorrow = earnings.next_trading_days(today, 1)[0]
+        with engine.connect() as db:
+            done = {(isin, on) for isin, on in db.execute(sa.select(reported))}
+        now: list[earnings.Due] = []
+        next_: list[earnings.Due] = []
+        for isin in sorted(isins):
+            for event in market.earnings_events(isin):
+                day = earnings.local(event).date()
+                if (day == today and (isin, day) not in done) or day == tomorrow:
+                    company = market.fundamentals(isin)
+                    due = earnings.Due(isin, names.get(isin) or (company.name if company
+                                                                 else isin), event)
+                    (now if day == today else next_).append(due)
+        return now, next_
+
+    @app.post("/jobs/earnings-watch")
+    def earnings_watch() -> dict[str, Any]:
+        """Every few minutes in the US reporting windows, on report days only: one email per
+        report once its press release (SEC 8-K) or its reported numbers are out."""
+        today = clock().date()
+        due, upcoming = reporting(today)
+        market.refresh({d.isin for d in due})  # today's price and, once out, the reported EPS
+        rows = load_rows()
+        held = {h.isin: h for h in scalable.holdings(rows, today)}
+        events_by_tax = scalable.tax_transactions(rows)
+        allowance = load_settings().sparerpauschbetrag
+        sent = []
+        for d in due:
+            event = next((e for e in market.earnings_events(d.isin) if e.when == d.event.when),
+                         d.event)
+            release = market.earnings_release(d.isin, d.event.when - RELEASE_LEAD)
+            numbers = earnings.eps_result(event)
+            if release is None and numbers is None:
+                continue
+            company = market.fundamentals(d.isin)
+            expect = earnings.expectations(event, company)
+            score = scores.score(company) if company else None
+            view = analyst.results(ResultsContext(
+                d.name, d.isin, ", ".join(expect) or "no estimates",
+                numbers or "not in the data yet", release.text[:RELEASE_CHARS] if release else "",
+                "no score" if score is None else f"{score.total}/30, quality gate {score.gate}",
+                market.news(d.isin))) if analyst else None
+            if view:
+                subject = (f"{d.name} results are out: revenue {view.revenue}, "
+                           f"guidance {view.guidance}")
+                lines = [f"{d.name} ({d.isin})", view.summary,
+                         f"Kind of miss: {view.miss}. Thesis: {view.thesis}. "
+                         f"Suggestion: {view.action}. {view.reason}",
+                         f"What would prove this wrong: {view.risk}"]
+            else:
+                subject = f"{d.name} results are out" + (f": {numbers}" if numbers else "")
+                lines = [f"{d.name} ({d.isin})", "No analysis available this time."]
+            if expect:
+                lines.append(f"Analysts expected {', '.join(expect)}.")
+            if numbers:
+                lines.append(f"Reported: {numbers}.")
+            if release:
+                lines.append(f"Source: {release.source}, {release.url}")
+            holding = held.get(d.isin)
+            price = close_on_or_before(market.daily_closes(d.isin, today - timedelta(days=10),
+                                                           today), today)
+            if holding and price is not None:
+                sale = tax.simulate_sale(events_by_tax, d.isin, holding.quantity, price, today,
+                                         allowance=allowance)
+                lines.append(f"Selling all {_shares(holding.quantity)} shares now: "
+                             f"tax €{sale.tax_due:,.2f}, you keep €{sale.net_proceeds:,.2f}.")
+            elif not holding:
+                lines.append("On your watchlist; you don't hold it.")
+            lines.append("The conference call isn't in the free data; listen to it or read "
+                         "its summary before acting.")
+            mailer.send(Email(subject, "\n\n".join(lines) + alerts.DISCLAIMER))
+            with engine.begin() as db:
+                db.execute(insert(reported).values(isin=d.isin, on=d.day).on_conflict_do_nothing())
+            sent.append(d.name)
+        if sent and switch_watcher and len(sent) == len(due) and not upcoming:
+            switch_watcher(False)  # all of today's reports are covered, none due tomorrow
+        return {"sent": sent}
+
     @app.post("/jobs/earnings-preview")
     def earnings_preview() -> dict[str, Any]:
-        """Evening job: one email for the reports due in the next two trading days."""
+        """Evening job: one email for the reports due in the next two trading days. Also
+        switches the earnings watcher on for tomorrow's reports and today's late ones."""
         today = clock().date()
+        if switch_watcher:
+            switch_watcher(any(reporting(today)))
         window = set(earnings.next_trading_days(today))
         rows = load_rows()
         names = scalable.readable_names(rows)
@@ -444,9 +539,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             company = market.fundamentals(d.isin)
             history = market.earnings_events(d.isin)
             closes = market.daily_closes(d.isin, today - timedelta(days=1200), today)
-            expect = [f"EPS {d.event.eps_estimate}"] if d.event.eps_estimate is not None else []
-            if company and company.revenue_estimate_quarter:
-                expect.append(f"revenue {company.revenue_estimate_quarter / 10**9:.1f} bn")
+            expect = earnings.expectations(d.event, company)
             last = earnings.last_quarter(history, d.event.when)
             move = earnings.typical_move(closes, history, d.event.when)
             lines = [f"{d.name} ({d.isin})",
@@ -542,5 +635,5 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
                       "refresh-fundamentals": refresh_fundamentals,
-                      "earnings-preview": earnings_preview}
+                      "earnings-preview": earnings_preview, "earnings-watch": earnings_watch}
     return app

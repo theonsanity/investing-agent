@@ -18,6 +18,8 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment'
 import * as scheduler from 'aws-cdk-lib/aws-scheduler'
 import * as targets from 'aws-cdk-lib/aws-scheduler-targets'
 
+const WATCHER = 'investing-agent-earnings-watch'
+
 export interface InvestingAgentProps extends StackProps {
   alertEmail: string
   budgetsUsd: number[]
@@ -83,6 +85,8 @@ export class InvestingAgentStack extends Stack {
     const jobs = backend('Jobs', 'investing_agent.aws.jobs', Duration.minutes(15), {
       ALERT_EMAIL_FROM: props.alertEmail,
       ALERT_EMAIL_TO: props.alertEmail,
+      SEC_CONTACT_EMAIL: props.alertEmail, // SEC EDGAR asks for a contact in the User-Agent
+      WATCHER_SCHEDULE: WATCHER,
     })
     // The API starts the jobs in the background after an upload, so new stocks get prices.
     const api = backend('Api', 'investing_agent.aws.api', Duration.seconds(29), {
@@ -115,6 +119,32 @@ export class InvestingAgentStack extends Stack {
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts', 'earnings-preview'])
     run('WeeklyRefresh', { ...berlin, minute: '0', hour: '3', weekDay: 'SUN' }, ['refresh-market', 'refresh-fundamentals'])
+
+    // Earnings watcher: every 5 minutes while US companies publish results (before the US open
+    // and after the close, Berlin time). Off by default: the evening run switches it on only
+    // for days with a report among the holdings and watchlist, so it rarely wakes the database.
+    const watcherRole = new iam.Role(this, 'WatcherRole', {
+      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
+    })
+    jobs.grantInvoke(watcherRole)
+    new scheduler.Schedule(this, 'EarningsWatch', {
+      scheduleName: WATCHER,
+      schedule: scheduler.ScheduleExpression.cron({ ...berlin, minute: '*/5', hour: '12-15,21-23', weekDay: 'MON-FRI' }),
+      target: new targets.LambdaInvoke(jobs, {
+        role: watcherRole,
+        input: scheduler.ScheduleTargetInput.fromObject({ jobs: ['earnings-watch'] }),
+      }),
+      enabled: false,
+    })
+    // The jobs switch it on and off; changing a schedule means passing its role back.
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['scheduler:GetSchedule', 'scheduler:UpdateSchedule'],
+      resources: [`arn:aws:scheduler:${this.region}:${this.account}:schedule/default/${WATCHER}`],
+    }))
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['iam:PassRole'],
+      resources: [watcherRole.roleArn],
+    }))
 
     // Web hosting: private bucket behind CloudFront; /api/* goes to the HTTP API.
     const site = new s3.Bucket(this, 'Site', {

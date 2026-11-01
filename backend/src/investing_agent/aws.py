@@ -10,7 +10,7 @@ from mangum import Mangum
 
 from investing_agent.analyst import BedrockAnalyst
 from investing_agent.app import create_app
-from investing_agent.config import berlin_now, engine_from_env, mailer_from_env
+from investing_agent.config import berlin_now, edgar_from_env, engine_from_env, mailer_from_env
 from investing_agent.market_yahoo import YahooMarket
 from investing_agent.store import metadata
 
@@ -29,8 +29,27 @@ def _refresh_in_background() -> None:
             {"jobs": ["refresh-market", "refresh-fundamentals"]}))
 
 
-app = create_app(_engine, YahooMarket(), mailer_from_env(), berlin_now, _refresh_in_background,
-                 analyst=BedrockAnalyst())
+def _switch_watcher(on: bool) -> None:
+    """Enable or disable the earnings watcher's schedule. UpdateSchedule replaces the whole
+    definition, so the current one is read and sent back with only the state changed."""
+    import os
+
+    import boto3
+
+    if not (name := os.environ.get("WATCHER_SCHEDULE")):
+        return
+    client = boto3.client("scheduler")
+    current = client.get_schedule(Name=name)
+    state = "ENABLED" if on else "DISABLED"
+    if current["State"] == state:
+        return
+    keep = ("GroupName", "ScheduleExpression", "ScheduleExpressionTimezone", "FlexibleTimeWindow",
+            "Target", "Description", "StartDate", "EndDate", "KmsKeyArn", "ActionAfterCompletion")
+    client.update_schedule(Name=name, State=state, **{k: current[k] for k in keep if k in current})
+
+
+app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,
+                 _refresh_in_background, analyst=BedrockAnalyst(), switch_watcher=_switch_watcher)
 _handler = Mangum(app, api_gateway_base_path="/api", lifespan="off")
 _awake_until = 0.0
 _schema_ready = False

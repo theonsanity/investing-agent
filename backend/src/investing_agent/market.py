@@ -21,6 +21,15 @@ class EarningsEvent:
 
 
 @dataclass(frozen=True)
+class Release:
+    """A company's earnings press release, e.g. the exhibit of an SEC 8-K (Item 2.02)."""
+    published: datetime  # UTC, naive
+    source: str  # e.g. "SEC 8-K"
+    url: str
+    text: str
+
+
+@dataclass(frozen=True)
 class NewsItem:
     published: datetime
     title: str
@@ -80,6 +89,10 @@ class MarketData(Protocol):
 
     def earnings_events(self, isin: str) -> list[EarningsEvent]:
         """Past and announced earnings reports with estimates, oldest first."""
+        ...
+
+    def earnings_release(self, isin: str, since: datetime) -> Release | None:
+        """The earnings press release published since `since` (UTC), if any."""
         ...
 
 

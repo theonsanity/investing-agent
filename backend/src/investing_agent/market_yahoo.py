@@ -20,7 +20,9 @@ from decimal import Decimal
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import EarningsEvent, Fundamentals, NewsItem, Series, close_on_or_before
+from investing_agent.market import (EarningsEvent, Fundamentals, NewsItem, Release, Series,
+                                    close_on_or_before)
+from investing_agent.sec import Edgar
 
 log = logging.getLogger(__name__)
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -30,8 +32,10 @@ XETRA_COMPOSITE = "GR"  # OpenFIGI's German composite code; Yahoo lists it as <t
 
 
 class YahooMarket:
-    def __init__(self, history_start: date = date(2021, 1, 1)) -> None:
+    def __init__(self, history_start: date = date(2021, 1, 1), edgar: Edgar | None = None) -> None:
+        """`edgar` finds US companies' earnings press releases; without it there are none."""
         self.start = history_start
+        self.edgar = edgar
         self._ticker_cache: dict[str, tuple[str, ...]] = {}
         self._history_cache: dict[str, dict[date, Decimal]] = {}
         self._earnings_cache: dict[str, list[EarningsEvent]] = {}
@@ -185,6 +189,10 @@ class YahooMarket:
                 return sorted(items, key=lambda n: n.published, reverse=True)
         company = self.fundamentals(isin)
         return _google_news(company.name) if company else []
+
+    def earnings_release(self, isin: str, since: datetime) -> Release | None:
+        us = tuple(t for t in self._tickers(isin) or () if not t.endswith(".DE"))
+        return self.edgar.earnings_release(us, since) if self.edgar and us else None
 
 
 GOOGLE_NEWS = "https://news.google.com/rss/search"

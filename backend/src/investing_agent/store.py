@@ -98,6 +98,12 @@ market_events = sa.Table(
     sa.Column("events", sa.Text, nullable=False),
 )
 
+reported = sa.Table(
+    "reported", metadata,  # earnings reports already covered in a post-earnings email
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("on", sa.Date, primary_key=True),
+)
+
 previewed = sa.Table(
     "previewed", metadata,  # earnings reports already announced in a pre-earnings email
     sa.Column("isin", sa.Text, primary_key=True),

@@ -5,6 +5,7 @@ Database, one of:
   AURORA_CLUSTER_ARN + AURORA_SECRET_ARN (+ AURORA_DATABASE, default "investing")
                                                  Aurora through the RDS Data API (no VPC)
 Email: ALERT_EMAIL_FROM + ALERT_EMAIL_TO send through SES; without them emails are logged.
+SEC_CONTACT_EMAIL: SEC EDGAR asks for a contact in the User-Agent; without it, no press releases.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 import sqlalchemy as sa
 
 from investing_agent.mail import EmailSender, LogSender, SesSender
+from investing_agent.sec import Edgar
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -36,6 +38,11 @@ def engine_from_env() -> sa.Engine:
 def mailer_from_env() -> EmailSender:
     sender, recipient = os.environ.get("ALERT_EMAIL_FROM"), os.environ.get("ALERT_EMAIL_TO")
     return SesSender(sender, recipient) if sender and recipient else LogSender()
+
+
+def edgar_from_env() -> Edgar | None:
+    contact = os.environ.get("SEC_CONTACT_EMAIL")
+    return Edgar(contact) if contact else None
 
 
 def berlin_now() -> datetime:

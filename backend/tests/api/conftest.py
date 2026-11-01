@@ -14,9 +14,10 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
-from investing_agent.analyst import MoveContext, MoveView, PreviewContext, PreviewView
+from investing_agent.analyst import (MoveContext, MoveView, PreviewContext, PreviewView,
+                                     ResultsContext, ResultsView)
 from investing_agent.mail import Email
-from investing_agent.market import EarningsEvent, Fundamentals, NewsItem
+from investing_agent.market import EarningsEvent, Fundamentals, NewsItem, Release
 from investing_agent.store import metadata
 
 
@@ -37,6 +38,7 @@ class FakeMarket:
         self.companies: dict[str, Fundamentals] = {}
         self.headlines: dict[str, list[NewsItem]] = {}
         self.events: dict[str, list[EarningsEvent]] = {}
+        self.releases: dict[str, Release] = {}
         self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
@@ -51,6 +53,10 @@ class FakeMarket:
 
     def earnings_events(self, isin: str) -> list[EarningsEvent]:
         return self.events.get(isin, [])
+
+    def earnings_release(self, isin: str, since: datetime) -> Release | None:
+        found = self.releases.get(isin)
+        return found if found and found.published >= since else None
 
     def sector(self, isin: str) -> str | None:
         return self.sectors.get(isin)
@@ -73,6 +79,11 @@ class FakeAnalyst:
             risk="Guidance cut at the next report.")
         self.seen: list[MoveContext] = []
         self.previews: list[PreviewContext] = []
+        self.reviewed: list[ResultsContext] = []
+        self.results_view: ResultsView | None = ResultsView(
+            summary="Cloud revenue grew 28%; margins widened.", revenue="beat",
+            guidance="raised", miss="no miss", thesis="intact", action="hold",
+            reason="Growth is accelerating.", risk="Capex outpacing cloud demand.")
 
     def explain_move(self, context: MoveContext) -> MoveView | None:
         self.seen.append(context)
@@ -81,6 +92,10 @@ class FakeAnalyst:
     def preview(self, context: PreviewContext) -> PreviewView | None:
         self.previews.append(context)
         return PreviewView(watch=[f"{context.name}: cloud growth", "Gross margin", "Guidance"])
+
+    def results(self, context: ResultsContext) -> ResultsView | None:
+        self.reviewed.append(context)
+        return self.results_view
 
 
 class Outbox:
@@ -107,6 +122,12 @@ def market() -> FakeMarket:
 
 
 @pytest.fixture
+def watcher() -> list[bool]:
+    """Each time the app switches the earnings watcher on (True) or off (False)."""
+    return []
+
+
+@pytest.fixture
 def analyst() -> FakeAnalyst:
     return FakeAnalyst()
 
@@ -123,10 +144,11 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           analyst: FakeAnalyst) -> TestClient:
+           analyst: FakeAnalyst, watcher: list[bool]) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market, outbox, clock, analyst=analyst))
+    return TestClient(create_app(engine, market, outbox, clock, analyst=analyst,
+                                 switch_watcher=watcher.append))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"
