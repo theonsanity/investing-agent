@@ -88,6 +88,15 @@ export class InvestingAgentStack extends Stack {
       JOBS_FUNCTION_NAME: jobs.functionName,
     })
     jobs.grantInvoke(api)
+    // The AI analyst (Claude Opus 5.5 on Amazon Bedrock) runs in the jobs, through the EU
+    // inference profile, which may route to any EU region's copy of the model.
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['bedrock:InvokeModel'],
+      resources: [
+        `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/eu.anthropic.claude-opus-5-5`,
+        'arn:aws:bedrock:eu-*::foundation-model/anthropic.claude-opus-5-5',
+      ],
+    }))
 
     // Email: the SES identity already exists and is verified in this account (created outside
     // this stack), so it is referenced, not created.
