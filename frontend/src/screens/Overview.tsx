@@ -2,6 +2,7 @@ import { api, type Risk, type Status, type YearTax } from '../api'
 import { daysAgo, etfShare, eur, pct, pctText, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
+import { PerformanceTable } from './Journal'
 
 const YEAR = new Date().getFullYear()
 
@@ -63,6 +64,7 @@ function Figures({ risk, tax }: { risk: Risk; tax?: YearTax }) {
 
 export default function Overview() {
   const risk = useLoad(api.risk)
+  const performance = useLoad(api.performance)
   const status = useLoad(api.status)
   const tax = useLoad(() => api.tax(YEAR))
 
@@ -114,6 +116,16 @@ export default function Overview() {
                 </table>
               ) : <p className="state">All positions and sectors are inside your limits.</p>}
             </section>
+
+            {performance.data ? (
+              <section aria-labelledby="against">
+                <div className="section-head">
+                  <h2 id="against">Against the ETF</h2>
+                  <a href="#journal" className="link-button">Journal</a>
+                </div>
+                <PerformanceTable p={performance.data} />
+              </section>
+            ) : null}
 
             {unpriced.length ? (
               <section aria-labelledby="gaps">

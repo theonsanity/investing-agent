@@ -118,7 +118,7 @@ def _held_since(rows: list[BrokerRow], isin: str, as_of: date) -> date:
     return since
 
 
-def _split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]:
+def split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]:
     """Per ISIN, the share ratio of each split or bonus issue, from the net of that day's
     corporate action rows (their order within the day is arbitrary)."""
     held: dict[str, Decimal] = {}
@@ -160,7 +160,7 @@ def _drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal
     closes = {isin: c for isin, c in closes.items() if c}
     if not closes:
         return None
-    later_splits = _split_ratios(trades)
+    later_splits = split_ratios(trades)
 
     def adjusted(isin: str, quantity: Decimal, on: date, before_splits: bool = False) -> Decimal:
         """Quantity in today's share units; `before_splits` also applies splits of `on`."""

@@ -64,3 +64,23 @@ watchlist = sa.Table(
     "watchlist", metadata,  # instruments followed without holding them
     sa.Column("isin", sa.Text, primary_key=True),
 )
+
+recommendations = sa.Table(
+    "recommendations", metadata,  # the decision journal: what the agent recommended
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("month", sa.Text, nullable=False),  # "2025-06": one saved plan per month
+    sa.Column("on", sa.Date, nullable=False),
+    sa.Column("isin", sa.Text, nullable=False),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("side", sa.Text, nullable=False),  # buy | sell
+    sa.Column("amount", sa.Numeric, nullable=True),  # EUR, for buys
+    sa.Column("shares", sa.Numeric, nullable=True),  # for sells (trims)
+    sa.Column("status", sa.Text, nullable=False),  # open | ignored | modified (set by the investor)
+    sa.Column("note", sa.Text, nullable=False),
+)
+
+paper_start = sa.Table(
+    "paper_start", metadata,  # the real portfolio copied when the first plan was saved
+    sa.Column("id", sa.Integer, primary_key=True),  # always 1
+    sa.Column("on", sa.Date, nullable=False),
+)

@@ -49,6 +49,19 @@ export type Scored = {
   trend: 'up' | 'down' | 'sideways' | null; flags: string[]
 }
 export type Report = Scored & { checks: Check[] }
+export type JournalEntry = {
+  id: number; on: string; isin: string; name: string; side: 'buy' | 'sell'
+  amount: string | null; shares: string | null
+  status: 'open' | 'followed' | 'ignored' | 'modified'; followed_on: string | null; note: string
+}
+export type OwnIdea = { on: string; isin: string; name: string; side: 'buy' | 'sell'; shares: string; price: string }
+export type Journal = { since: string | null; recommendations: JournalEntry[]; own_ideas: OwnIdea[] }
+export type Performance = {
+  contributions: string
+  real: { securities: string; cash: string; value: string }
+  benchmark: { isin: string; value: string | null }
+  paper: { since: string; value: string } | null
+}
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -91,6 +104,14 @@ export const api = {
   sales: (year: number) => request<Sale[]>(`/tax/${year}/sales`),
   audit: () => request<Audit>('/audit'),
   scores: () => request<Scored[]>('/scores'),
+  savePlan: (amount: number) => request<{ month: string; recommendations: number }>('/plans', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: String(amount) }),
+  }),
+  journal: () => request<Journal>('/journal'),
+  mark: (id: number, status: JournalEntry['status'], note: string) => request<unknown>(`/journal/${id}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }),
+  }),
+  performance: () => request<Performance>('/performance'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),

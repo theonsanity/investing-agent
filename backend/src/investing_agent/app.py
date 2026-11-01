@@ -13,12 +13,12 @@ from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import alerts, audit, plan, risk, scalable, scores, tax
+from investing_agent import alerts, audit, journal, plan, risk, scalable, scores, tax
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
-from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, settings, uploads,
-                                   watchlist)
+from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, paper_start,
+                                   recommendations, settings, uploads, watchlist)
 
 
 
@@ -40,6 +40,15 @@ class Settings(BaseModel):
 
 STALE_AFTER = timedelta(days=7)
 UPLOAD_BATCH = 100  # rows per insert; keeps each statement under the Data API's size cap
+
+
+class PlanRequest(BaseModel):
+    amount: Decimal = Field(gt=0)
+
+
+class JournalMark(BaseModel):
+    status: Literal["open", "ignored", "modified"]
+    note: str = ""
 
 
 class AlertStep(BaseModel):
@@ -173,6 +182,89 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "defensive": view.defensive,
             "warnings": [{"kind": w.kind, "subject": w.subject, "value": _percent(w.value),
                           "limit": _percent(w.limit)} for w in view.warnings],
+        }
+
+    def make_plan(amount: Decimal, today: date) -> tuple[plan.Plan, risk.RiskView]:
+        current = load_settings()
+        rows = load_rows()
+        view = risk.assess(rows, market, current.limits(), today)
+        return plan.monthly(amount, view, rows, current.position_limit,
+                            current.sparerpauschbetrag, current.benchmark_isin, today), view
+
+    @app.post("/plans")
+    def save_plan(body: PlanRequest) -> dict[str, Any]:
+        """Save this month's plan as the agent's recommendations (replacing an earlier save
+        this month). The first save also starts the paper portfolio."""
+        today = clock().date()
+        result, view = make_plan(body.amount, today)
+        recs = journal.from_plan(result, view, load_settings().benchmark_isin)
+        month = today.strftime("%Y-%m")
+        with engine.begin() as db:
+            db.execute(sa.delete(recommendations).where(recommendations.c.month == month))
+            for rec in recs:
+                db.execute(insert(recommendations).values(
+                    month=month, on=today, isin=rec.isin, name=rec.name, side=rec.side,
+                    amount=rec.amount, shares=rec.shares, status="open", note=""))
+            db.execute(insert(paper_start).values(id=1, on=today).on_conflict_do_nothing())
+        return {"month": month, "recommendations": len(recs)}
+
+    def stored_recommendations() -> list[sa.Row[Any]]:
+        with engine.connect() as db:
+            return list(db.execute(sa.select(recommendations)
+                                   .order_by(recommendations.c.on, recommendations.c.id)))
+
+    def journal_start() -> date | None:
+        with engine.connect() as db:
+            started: date | None = db.execute(sa.select(paper_start.c.on)).scalar()
+        return started
+
+    @app.get("/journal")
+    def get_journal() -> dict[str, Any]:
+        rows = load_rows()
+        names = scalable.readable_names(rows)
+        recs = stored_recommendations()
+        since = journal_start()
+        followed, own = journal.match(
+            [journal.Stored(r.id, r.on, r.isin, r.side, r.status) for r in recs], rows, since)
+        return {
+            "since": since.isoformat() if since else None,
+            "recommendations": [{
+                "id": r.id, "on": r.on.isoformat(), "isin": r.isin, "name": r.name, "side": r.side,
+                "amount": _money(r.amount), "shares": None if r.shares is None else _shares(r.shares),
+                "status": r.status if r.status != "open" else
+                ("followed" if r.id in followed else "open"),
+                "followed_on": followed[r.id].on.isoformat() if r.id in followed else None,
+                "note": r.note} for r in recs],
+            "own_ideas": [{"on": t.on.isoformat(), "isin": t.isin, "name": names.get(t.isin, t.name),
+                           "side": "buy" if t.type == "Buy" else "sell",
+                           "shares": _shares(t.shares), "price": _money(t.price)} for t in own],
+        }
+
+    @app.put("/journal/{rec_id}")
+    def mark(rec_id: int, body: JournalMark) -> dict[str, Any]:
+        with engine.begin() as db:
+            found = db.execute(sa.update(recommendations).where(recommendations.c.id == rec_id)
+                               .values(status=body.status, note=body.note)
+                               .returning(recommendations.c.id)).first()
+        if found is None:
+            raise HTTPException(404, "No such recommendation")
+        return {"id": rec_id, "status": body.status, "note": body.note}
+
+    @app.get("/performance")
+    def get_performance(as_of: date | None = None) -> dict[str, Any]:
+        today = as_of or clock().date()
+        recs = [(r.on, journal.Recommendation(r.isin, r.name, r.side, r.amount, r.shares))
+                for r in stored_recommendations()]
+        result = journal.performance(load_rows(), market, load_settings().benchmark_isin,
+                                     today, journal_start(), recs)
+        since = journal_start()
+        return {
+            "contributions": _money(result.contributions),
+            "real": {"securities": _money(result.securities), "cash": _money(result.cash),
+                     "value": _money(result.securities + result.cash)},
+            "benchmark": {"isin": load_settings().benchmark_isin, "value": _money(result.benchmark)},
+            "paper": None if since is None or result.paper is None
+            else {"since": since.isoformat(), "value": _money(result.paper)},
         }
 
     @app.get("/plan")

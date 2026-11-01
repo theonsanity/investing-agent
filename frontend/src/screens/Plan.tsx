@@ -3,6 +3,24 @@ import { api, type Plan, type Risk } from '../api'
 import { etfShare, eur, pct } from '../format'
 import { useLoad } from '../useLoad'
 
+function SavePlan({ amount }: { amount: number }) {
+  const [state, setState] = useState<{ saved?: string; error?: string; busy?: boolean }>({})
+  const save = async () => {
+    setState({ busy: true })
+    try {
+      const result = await api.savePlan(amount)
+      setState({ saved: `Saved as the plan for ${result.month}: ${result.recommendations} recommendations in the journal.` })
+    } catch (e) { setState({ error: (e as Error).message }) }
+  }
+  return (
+    <p className="form-row" style={{ marginTop: 16, alignItems: 'baseline' }}>
+      <button className="button" disabled={state.busy} onClick={save}>Save as this month's plan</button>
+      {state.saved ? <a href="#journal">{state.saved}</a> : <span className="muted" style={{ fontSize: 13 }}>Logs it in the journal; saving again this month replaces it.</span>}
+      {state.error ? <span className="neg">{state.error}</span> : null}
+    </p>
+  )
+}
+
 function PlanResult({ plan, amount, risk }: { plan: Plan; amount: number; risk?: Risk }) {
   const split = Math.round((Number(plan.etf) / amount) * 100)
   const byName = new Map(risk?.positions.map((p) => [p.name, p]) ?? [])
@@ -16,6 +34,7 @@ function PlanResult({ plan, amount, risk }: { plan: Plan; amount: number; risk?:
           <h2 className="headline">{eur(plan.etf, true)} to the world ETF, {eur(plan.stocks, true)} to stocks</h2>
           <p className="deck">The ETF part goes to {plan.etf_target}. Why the split is {split}/{100 - split}:</p>
           <ul className="reasons">{plan.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          <SavePlan amount={amount} />
         </div>
         <aside className="figures" aria-label="Effect of the plan">
           <dl>

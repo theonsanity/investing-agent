@@ -56,6 +56,9 @@ POSITION_TYPES = ("Buy", "Sell", "Security transfer", "Corporate action")
 CASH_TYPES = ("Deposit", "Withdrawal", "Fee", "Taxes", "Cash Transfer In", "Cash Transfer Out")
 INCOME_TYPES = ("Distribution", "Interest")
 KNOWN_TYPES = (*POSITION_TYPES, *CASH_TYPES, *INCOME_TYPES)
+# Money entering or leaving the broker account. The 2026 cash transfers move money to and
+# from another account (they don't net to zero), so they count like deposits/withdrawals.
+FLOW_TYPES = ("Deposit", "Withdrawal", "Cash Transfer In", "Cash Transfer Out")
 
 
 def _number(text: str) -> Decimal:
@@ -181,3 +184,15 @@ def readable_names(rows: list[BrokerRow]) -> dict[str, str]:
     for row in rows:
         names.setdefault(row.isin, row.name or row.isin)
     return names
+
+
+def cash_change(row: BrokerRow) -> Decimal:
+    """Effect on the broker account's cash: trades are gross with fee and tax separate,
+    income is paid out after tax, cash rows are signed."""
+    if row.type == "Buy":
+        return row.amount - row.fee
+    if row.type == "Sell":
+        return row.amount - row.fee - row.tax
+    if row.type in (*CASH_TYPES, *INCOME_TYPES):
+        return row.amount
+    return Decimal(0)

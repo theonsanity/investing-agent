@@ -10,6 +10,7 @@ import PlanScreen from './screens/Plan'
 import Tax from './screens/Tax'
 import Uploads from './screens/Uploads'
 import Analyze from './screens/Analyze'
+import JournalScreen from './screens/Journal'
 
 const SCREENS = {
   overview: { label: 'Overview', render: () => <Overview /> },
@@ -17,6 +18,7 @@ const SCREENS = {
   analyze: { label: 'Analyze', render: () => <Analyze /> },
   audit: { label: 'Trading audit', render: () => <AuditScreen /> },
   plan: { label: 'Monthly plan', render: () => <PlanScreen /> },
+  journal: { label: 'Journal', render: () => <JournalScreen /> },
   tax: { label: 'Tax', render: () => <Tax /> },
   uploads: { label: 'Uploads & settings', render: () => <Uploads /> },
 } as const
