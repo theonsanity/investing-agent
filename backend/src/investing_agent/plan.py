@@ -38,7 +38,7 @@ class Plan:
 
 
 def monthly(amount: Decimal, view: RiskView, rows: list[BrokerRow], position_limit: Decimal,
-            allowance: Decimal, benchmark: str, as_of: date) -> Plan:
+            allowance: Decimal, benchmark: str, as_of: date, picks_off: bool = False) -> Plan:
     etfs = [p for p in view.positions if p.asset is not AssetClass.STOCK and p.value]
     etf_weight = sum((p.weight or Decimal(0) for p in etfs), Decimal(0))
     reasons = [f"ETFs are {etf_weight:.1f}% of the portfolio today; new cash keeps that mix."]
@@ -56,6 +56,10 @@ def monthly(amount: Decimal, view: RiskView, rows: list[BrokerRow], position_lim
         share = Decimal(100)
         reasons.append(f"Defensive mode: portfolio is {view.drawdown:.1f}% below its peak, "
                        "so all new cash goes to the ETF.")
+    if picks_off:
+        share = Decimal(100)
+        reasons.append("Stock picks are switched off after the annual review, "
+                       "so all new cash goes to the ETF.")
     share = min(share, Decimal(100))
     etf = (amount * share / 100).quantize(Decimal("0.01"))
 
@@ -64,6 +68,8 @@ def monthly(amount: Decimal, view: RiskView, rows: list[BrokerRow], position_lim
     eligible = sorted(p.name for p in view.positions
                       if p.asset is AssetClass.STOCK and p.value is not None
                       and p.name not in blocked and p.sector not in blocked)
+    if picks_off:
+        eligible = []
     # New ETF money goes to the benchmark or a broad world ETF already held, not a sector ETF.
     broad = [p for p in etfs if p.isin == benchmark
              or any(word in p.name.lower() for word in BROAD_ETF_WORDS)]

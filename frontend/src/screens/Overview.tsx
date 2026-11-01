@@ -1,4 +1,4 @@
-import { api, type Risk, type Status, type YearTax } from '../api'
+import { api, type Costs, type Risk, type Status, type YearTax } from '../api'
 import { daysAgo, etfShare, eur, pct, pctText, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
@@ -45,7 +45,7 @@ function writeLead(risk: Risk, status?: Status): { headline: string; deck: strin
 
 const RECHECK_ROWS = 8
 
-function Figures({ risk, tax }: { risk: Risk; tax?: YearTax }) {
+function Figures({ risk, tax, costs }: { risk: Risk; tax?: YearTax; costs?: Costs }) {
   const unpriced = risk.positions.filter((p) => p.value == null).length
   return (
     <aside className="figures" aria-label="Figures">
@@ -57,6 +57,15 @@ function Figures({ risk, tax }: { risk: Risk; tax?: YearTax }) {
         <div><dt>From peak</dt><dd className={tone(risk.drawdown)}>{pct(risk.drawdown)}</dd></div>
         <div><dt>Tax {YEAR} so far</dt><dd>{tax ? eur(tax.tax_due, true) : '–'}</dd></div>
         <div><dt>ETF share</dt><dd>{pct(String(etfShare(risk.positions)))}</dd></div>
+        {costs?.year != null ? (
+          <div>
+            <dt>Running cost a year</dt>
+            <dd className={costs.status === 'within target' ? undefined : 'neg'}>
+              {eur(costs.year)}
+              <span className="sub">{pctText(costs.pct)} of the portfolio; target {pctText(costs.target_pct)}, cap {pctText(costs.cap_pct)}</span>
+            </dd>
+          </div>
+        ) : null}
       </dl>
     </aside>
   )
@@ -67,6 +76,7 @@ export default function Overview() {
   const performance = useLoad(api.performance)
   const status = useLoad(api.status)
   const tax = useLoad(() => api.tax(YEAR))
+  const costs = useLoad(api.costs)
 
   return (
     <State of={risk} what="your portfolio">
@@ -92,7 +102,7 @@ export default function Overview() {
                 <h2 className="headline">{headline}</h2>
                 {deck ? <p className="deck">{deck}</p> : null}
               </div>
-              <Figures risk={data} tax={tax.data} />
+              <Figures risk={data} tax={tax.data} costs={costs.data} />
             </article>
 
             <section aria-labelledby="limits">

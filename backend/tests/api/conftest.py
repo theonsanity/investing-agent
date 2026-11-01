@@ -151,6 +151,21 @@ class FakeClock:
         return self.now
 
 
+class FakeCosts:
+    """The account's running cost per calendar month, in EUR, set by each test."""
+
+    def __init__(self) -> None:
+        self.months: dict[date, Decimal] = {}
+
+    def monthly(self, start: date, end: date) -> dict[date, Decimal] | None:
+        return {m: v for m, v in self.months.items() if start <= m < end}
+
+
+@pytest.fixture
+def costs() -> FakeCosts:
+    return FakeCosts()
+
+
 @pytest.fixture
 def market() -> FakeMarket:
     return FakeMarket()
@@ -184,11 +199,12 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           analyst: FakeAnalyst, watcher: list[bool], venues: FakeVenues) -> TestClient:
+           analyst: FakeAnalyst, watcher: list[bool], venues: FakeVenues,
+           costs: FakeCosts) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
     return TestClient(create_app(engine, market, outbox, clock, analyst=analyst,
-                                 switch_watcher=watcher.append, venues=venues))
+                                 switch_watcher=watcher.append, venues=venues, costs=costs))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

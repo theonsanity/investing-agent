@@ -10,6 +10,7 @@ from mangum import Mangum
 
 from investing_agent.analyst import BedrockAnalyst
 from investing_agent.app import create_app
+from investing_agent.costs import CostExplorer
 from investing_agent.config import berlin_now, edgar_from_env, engine_from_env, mailer_from_env
 from investing_agent.market_yahoo import YahooMarket
 from investing_agent.store import metadata
@@ -51,7 +52,7 @@ def _switch_watcher(on: bool) -> None:
 
 app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,
                  _refresh_in_background, analyst=BedrockAnalyst(), switch_watcher=_switch_watcher,
-                 venues=ScalableVenues())
+                 venues=ScalableVenues(), costs=CostExplorer())
 _handler = Mangum(app, api_gateway_base_path="/api", lifespan="off")
 _awake_until = 0.0
 _schema_ready = False

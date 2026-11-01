@@ -58,6 +58,7 @@ const FIELDS: { key: keyof Settings; label: string; unit: string }[] = [
   { key: 'drawdown_warning', label: 'Warn when the portfolio is below its peak by', unit: '%' },
   { key: 'drawdown_limit', label: 'Defensive mode below its peak by', unit: '%' },
   { key: 'alert_step', label: 'Price alert every', unit: '%' },
+  { key: 'trade_fee', label: 'Fee per trade, in the annual review', unit: '€' },
 ]
 
 function SettingsForm({ initial }: { initial: Settings }) {

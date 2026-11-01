@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type JournalEntry, type Performance } from '../api'
+import { api, type JournalEntry, type Performance, type Review, type Reviews as ReviewsData } from '../api'
 import { eur, pct, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
@@ -54,9 +54,67 @@ function Mark({ entry, onDone }: { entry: JournalEntry; onDone: () => void }) {
   )
 }
 
+const VERDICT = { ahead: 'Ahead', level: 'Level', behind: 'Behind' }
+
+function ReviewRow({ r, newest, onDone }: { r: Review; newest: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const decide = async (off: boolean) => {
+    setBusy(true)
+    try { await api.decideReview(r.end, off); onDone() } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <tr>
+        <td>{r.start} to {r.end}</td>
+        <td className="num">{eur(r.paper.after)}</td>
+        <td className="num">{eur(r.benchmark.after)}</td>
+        <td className="num">{eur(r.running_cost)}</td>
+        <td className={`num ${tone(r.gap)}`}>{pct(r.gap_pct, true)} a year</td>
+        <td className={r.verdict === 'behind' ? 'neg' : r.verdict === 'ahead' ? 'pos' : 'muted'}>{VERDICT[r.verdict]}</td>
+        <td>
+          {!newest ? null : r.switch_off
+            ? <button className="link-button" disabled={busy} onClick={() => decide(false)}>Switch picks back on</button>
+            : r.recommend_switch_off
+              ? <button className="link-button" disabled={busy} onClick={() => decide(true)}>Switch off picks</button>
+              : null}
+        </td>
+      </tr>
+      {newest && r.recommend_switch_off && !r.switch_off ? (
+        <tr><td colSpan={7} className="neg">Behind for the second review in a row: the rule says to switch off picks and timing. The co-pilot keeps running. Nothing changes until you decide.</td></tr>
+      ) : null}
+    </>
+  )
+}
+
+function Reviews({ reviews, onDone }: { reviews: ReviewsData; onDone: () => void }) {
+  const next = reviews.next_due
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Annual review</h2>
+        <span className="count">{next ? `next on the first Saturday from ${next}` : 'starts with your first saved plan'}</span>
+      </div>
+      <p className="note">Every 12 months: following the agent against the same money in the MSCI World ETF, after fees and tax as if both were sold that day, and after the agent's running cost. Dividends are left out, which slightly favours the ETF. More than 1 point a year ahead: keep it. Within 1 point: keep it, with no cost increases. Behind twice in a row: switch off picks and timing.</p>
+      {reviews.picks_off ? <p className="note"><span className="tag">Stock picks are off</span> New money goes to the ETF, and the weekly briefing lists no new candidates.</p> : null}
+      {reviews.reviews.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Period</th><th className="num">Agent, after fees and tax</th><th className="num">MSCI World, after fees and tax</th>
+              <th className="num">Running cost</th><th className="num">Difference</th><th>Verdict</th><th />
+            </tr>
+          </thead>
+          <tbody>{reviews.reviews.map((r, i) => <ReviewRow key={r.end} r={r} newest={i === 0} onDone={onDone} />)}</tbody>
+        </table>
+      ) : <p className="state">No review yet. The first one needs 12 months of the paper portfolio.</p>}
+    </section>
+  )
+}
+
 export default function JournalScreen() {
   const performance = useLoad(api.performance)
   const journal = useLoad(api.journal)
+  const reviews = useLoad(api.reviews)
   return (
     <>
       <section style={{ marginTop: 0 }}>
@@ -64,6 +122,7 @@ export default function JournalScreen() {
         <p className="note">Your real portfolio against the same money in the MSCI World ETF, and, once you save a monthly plan, a paper portfolio that does exactly what the agent recommended (at the day's close, without fees). The yearly check compares these.</p>
         <State of={performance} what="performance">{(p) => <PerformanceTable p={p} />}</State>
       </section>
+      <State of={reviews} what="the annual reviews">{(r) => <Reviews reviews={r} onDone={reviews.reload} />}</State>
       <State of={journal} what="the journal">
         {(j) => (
           <>

@@ -16,7 +16,8 @@ from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import (alerts, audit, briefing, earnings, journal, plan, risk, scalable,
+from investing_agent import (alerts, audit, briefing, earnings, journal, plan, review, risk,
+                             scalable,
                              scores, tax, universe)
 from investing_agent.analyst import Analyst, MoveContext, PreviewContext, ResultsContext
 from investing_agent.mail import Email
@@ -26,7 +27,8 @@ from investing_agent.market_store import StoredMarket
 from investing_agent.store import (alert_steps, alert_thresholds, backtests, briefing_state,
                                    briefings,
                                    broker_rows, instruments, paper_start,
-                                   previewed, recommendations, reported, settings, trend_state, uploads,
+                                   previewed, recommendations, reported, reviews, running_costs, settings,
+                                   trend_state, uploads,
                                    watchlist)
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ class Settings(BaseModel):
     drawdown_limit: Decimal = Field(default=Decimal(25), gt=0, le=100)  # % below peak
     alert_step: Decimal = Field(default=Decimal(10), gt=0, le=100)  # % per price alert
     alert_reference: Literal["buy_price", "previous_close"] = "buy_price"
+    trade_fee: Decimal = Field(default=review.TRADE_FEE, ge=0)  # EUR, in the annual review
 
     def limits(self) -> risk.Limits:
         return risk.Limits(self.position_limit, self.sector_limit, self.thesis_check,
@@ -54,6 +57,10 @@ UPLOAD_BATCH = 100  # rows per insert; keeps each statement under the Data API's
 
 class PlanRequest(BaseModel):
     amount: Decimal = Field(gt=0)
+
+
+class ReviewDecision(BaseModel):
+    switch_off: bool
 
 
 class JournalMark(BaseModel):
@@ -87,7 +94,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                on_upload: Callable[[], None] | None = None,
                analyst: Analyst | None = None,
                switch_watcher: Callable[[bool], None] | None = None,
-               venues: universe.Venues | None = None) -> FastAPI:
+               venues: universe.Venues | None = None,
+               costs: review.RunningCosts | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to start the market data refresh in the background.
     `switch_watcher` turns the earnings watcher's schedule on or off, so it only runs (and
@@ -204,12 +212,19 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                           "limit": _percent(w.limit)} for w in view.warnings],
         }
 
+    def picks_are_off() -> bool:
+        """The investor's decision on the newest annual review stands until changed."""
+        with engine.connect() as db:
+            return bool(db.execute(sa.select(reviews.c.switch_off)
+                                   .order_by(reviews.c.end.desc()).limit(1)).scalar())
+
     def make_plan(amount: Decimal, today: date) -> tuple[plan.Plan, risk.RiskView]:
         current = load_settings()
         rows = load_rows()
         view = risk.assess(rows, market, current.limits(), today)
         return plan.monthly(amount, view, rows, current.position_limit,
-                            current.sparerpauschbetrag, current.benchmark_isin, today), view
+                            current.sparerpauschbetrag, current.benchmark_isin, today,
+                            picks_off=picks_are_off()), view
 
     @app.post("/plans")
     def save_plan(body: PlanRequest) -> dict[str, Any]:
@@ -294,7 +309,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         rows = load_rows()
         view = risk.assess(rows, market, current.limits(), today)
         result = plan.monthly(amount, view, rows, current.position_limit,
-                              current.sparerpauschbetrag, current.benchmark_isin, today)
+                              current.sparerpauschbetrag, current.benchmark_isin, today,
+                              picks_off=picks_are_off())
         return {
             "etf": _money(result.etf), "stocks": _money(result.stocks),
             "etf_target": result.etf_target, "eligible_stocks": result.eligible_stocks,
@@ -881,8 +897,9 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "movers": movers, "changes": changes, "risks": risks,
             "ahead": [{k: v for k, v in a.items() if k != "at"} for a in ahead],
             "tax": tax_line,
-            "candidates": [r for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up")
-                           if not r["held"] and not r["watched"]][:universe.CANDIDATES],
+            "candidates": [] if picks_are_off() else [
+                r for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up")
+                if not r["held"] and not r["watched"]][:universe.CANDIDATES],
             "summary": None if summary is None else {
                 "on": summary.on.isoformat(), "text": summary.summary,
                 "focus": json.loads(summary.focus)},
@@ -919,9 +936,87 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["isin"], set_=state))
         return {"sent": True}
 
+    @app.post("/jobs/running-cost")
+    def running_cost() -> dict[str, int]:
+        """Weekly: what the account cost in the last 13 calendar months."""
+        today = clock().date()
+        found = costs.monthly(review.add_months(today.replace(day=1), -12),
+                              review.add_months(today.replace(day=1), 1)) if costs else None
+        for month, eur in (found or {}).items():
+            with engine.begin() as db:
+                db.execute(insert(running_costs).values(month=month, eur=eur).on_conflict_do_update(
+                    index_elements=["month"], set_={"eur": eur}))
+        return {"months": len(found or {})}
+
+    def stored_costs() -> dict[date, Decimal]:
+        with engine.connect() as db:
+            return {r.month: r.eur for r in db.execute(sa.select(running_costs))}
+
+    @app.get("/costs")
+    def get_costs() -> dict[str, Any]:
+        """The running cost of a year, from the finished months, against the target and cap."""
+        today = clock().date()
+        current = load_settings()
+        value = risk.assess(load_rows(), market, current.limits(), today).total_value
+        year = review.year_of_costs(stored_costs(), today)
+        pct = year / value * 100 if year is not None and value else None
+        return {"year": _money(year) if year is not None else None,
+                "pct": _money(pct) if pct is not None else None,
+                "target_pct": str(review.COST_TARGET), "cap_pct": str(review.COST_CAP),
+                "status": review.cost_status(pct)}
+
+    def stored_reviews() -> list[sa.Row[Any]]:
+        with engine.connect() as db:
+            return list(db.execute(sa.select(reviews).order_by(reviews.c.end.desc())))
+
+    def review_start(found: list[sa.Row[Any]]) -> date | None:
+        return found[0].end if found else journal_start()
+
+    @app.get("/reviews")
+    def get_reviews() -> dict[str, Any]:
+        found = stored_reviews()
+        start = review_start(found)
+        return {"next_due": review.add_months(start, 12).isoformat() if start else None,
+                "picks_off": picks_are_off(),
+                "reviews": [{**json.loads(r.results), "switch_off": r.switch_off} for r in found]}
+
+    @app.post("/reviews/{end}/decision")
+    def decide_review(end: date, body: ReviewDecision) -> dict[str, Any]:
+        with engine.begin() as db:
+            done = db.execute(sa.update(reviews).where(reviews.c.end == end)
+                              .values(switch_off=body.switch_off).returning(reviews.c.end)).first()
+        if done is None:
+            raise HTTPException(404, "No such review")
+        return {"end": end.isoformat(), "switch_off": body.switch_off}
+
+    @app.post("/jobs/annual-review")
+    def annual_review() -> dict[str, bool]:
+        """Run from the weekly chain: does the review once 12 months have passed."""
+        found = stored_reviews()
+        start = review_start(found)
+        if start is None or clock().date() < (end := review.add_months(start, 12)):
+            return {"reviewed": False}
+        current = load_settings()
+        recs = [(r.on, journal.Recommendation(r.isin, r.name, r.side, r.amount, r.shares))
+                for r in stored_recommendations()]
+        since = journal_start()
+        assert since is not None  # a review exists only after the first plan
+        made = review.build(load_rows(), market, current.benchmark_isin, since, start, end, recs,
+                            stored_costs(), current.trade_fee,
+                            found[0].verdict if found else None)
+        if made is None:
+            log.warning("Annual review waits for prices of %s", current.benchmark_isin)
+            return {"reviewed": False}
+        with engine.begin() as db:
+            db.execute(insert(reviews).values(end=end, verdict=made["verdict"],
+                                              results=json.dumps(made)))
+        mailer.send(review.email(made, benchmark_label()))
+        return {"reviewed": True}
+
     app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
                       "refresh-fundamentals": refresh_fundamentals,
                       "earnings-preview": earnings_preview, "earnings-watch": earnings_watch,
                       "weekly-briefing": weekly_briefing, "universe-list": universe_list,
+                      "running-cost": running_cost, "annual-review": annual_review,
                       "universe": universe_batch}
     return app

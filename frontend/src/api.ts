@@ -40,6 +40,7 @@ export type Settings = {
   sparerpauschbetrag: string; benchmark_isin: string; position_limit: string
   sector_limit: string; thesis_check: string; drawdown_warning: string
   drawdown_limit: string; alert_step: string; alert_reference: 'buy_price' | 'previous_close'
+  trade_fee: string
 }
 export type Axes = { value: number; growth: number; past: number; health: number; dividends: number }
 export type Check = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
@@ -102,6 +103,17 @@ export type Backtest = {
   beliefs: Record<string, Record<string, BacktestGroup>>
   portfolios: Record<string, BacktestPortfolio>
 }
+export type Costs = {
+  year: string | null; pct: string | null; target_pct: string; cap_pct: string
+  status: 'within target' | 'above target' | 'above cap' | null
+}
+export type ReviewSide = { value: string; fees: string; tax: string; after: string }
+export type Review = {
+  start: string; end: string; paper: ReviewSide; benchmark: ReviewSide; running_cost: string
+  gap: string; gap_pct: string; verdict: 'ahead' | 'level' | 'behind'
+  recommend_switch_off: boolean; switch_off: boolean | null
+}
+export type Reviews = { next_due: string | null; picks_off: boolean; reviews: Review[] }
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -152,6 +164,11 @@ export const api = {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }),
   }),
   performance: () => request<Performance>('/performance'),
+  costs: () => request<Costs>('/costs'),
+  reviews: () => request<Reviews>('/reviews'),
+  decideReview: (end: string, switchOff: boolean) => request<unknown>(`/reviews/${end}/decision`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ switch_off: switchOff }),
+  }),
   briefing: () => request<Briefing>('/briefing'),
   screener: () => request<Screened[]>('/screener?limit=1000'),
   backtests: () => request<Backtest | null>('/backtests'),

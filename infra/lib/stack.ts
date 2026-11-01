@@ -112,6 +112,12 @@ export class InvestingAgentStack extends Stack {
 
     // Schedules, Berlin time: after the US close on trading days, and on Saturday morning a
     // full refresh followed by the weekly briefing.
+    // The running cost on the overview and in the annual review. Cost Explorer has no resource ARNs.
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ce:GetCostAndUsage'],
+      resources: ['*'],
+    }))
+
     const run = (id: string, cron: scheduler.CronOptionsWithTimezone, jobNames: string[]) =>
       new scheduler.Schedule(this, id, {
         schedule: scheduler.ScheduleExpression.cron(cron),
@@ -119,7 +125,7 @@ export class InvestingAgentStack extends Stack {
       })
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts', 'earnings-preview'])
-    run('WeeklyBriefing', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-market', 'refresh-fundamentals', 'weekly-briefing'])
+    run('WeeklyBriefing', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-market', 'refresh-fundamentals', 'running-cost', 'annual-review', 'weekly-briefing'])
     // Screener universe: the tradable list on a weekday evening (gettex keeps its files for a
     // day, so none exist at weekends), then Saturday-night batches of 13 minutes that classify,
     // check market caps and score the whole universe before the briefing.

@@ -137,6 +137,20 @@ backtests = sa.Table(
     sa.Column("results", sa.Text, nullable=False),  # JSON
 )
 
+running_costs = sa.Table(
+    "running_costs", metadata,  # what the account cost per calendar month, in EUR
+    sa.Column("month", sa.Date, primary_key=True),
+    sa.Column("eur", sa.Numeric, nullable=False),
+)
+
+reviews = sa.Table(
+    "reviews", metadata,  # the annual reviews of the agent against the benchmark
+    sa.Column("end", sa.Date, primary_key=True),
+    sa.Column("verdict", sa.Text, nullable=False),
+    sa.Column("results", sa.Text, nullable=False),  # JSON
+    sa.Column("switch_off", sa.Boolean),  # the investor's decision; None: not decided
+)
+
 reported = sa.Table(
     "reported", metadata,  # earnings reports already covered in a post-earnings email
     sa.Column("isin", sa.Text, primary_key=True),
