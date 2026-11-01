@@ -15,7 +15,9 @@ from investing_agent.market import NewsItem
 
 log = logging.getLogger(__name__)
 
-MODEL = "anthropic.claude-opus-5-5"
+# Claude Opus 5.5 through the EU inference profile: requests stay in EU regions.
+# (The Messages-API Bedrock endpoint did not serve this account in eu-central-1.)
+MODEL = "eu.anthropic.claude-opus-5-5"
 
 
 @dataclass(frozen=True)
@@ -60,12 +62,12 @@ def _move_prompt(c: MoveContext) -> str:
 
 
 class BedrockAnalyst:
-    """Claude Opus 5.5 through Amazon Bedrock (Mantle endpoint, eu-central-1)."""
+    """Claude Opus 5.5 on Amazon Bedrock (InvokeModel, EU inference profile)."""
 
     def __init__(self, region: str = "eu-central-1", model: str = MODEL) -> None:
-        from anthropic import AnthropicBedrockMantle
+        from anthropic import AnthropicBedrock
 
-        self.client = AnthropicBedrockMantle(aws_region=region)
+        self.client = AnthropicBedrock(aws_region=region)
         self.model = model
 
     def explain_move(self, context: MoveContext) -> MoveView | None:
