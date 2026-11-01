@@ -9,10 +9,12 @@ import AuditScreen from './screens/Audit'
 import PlanScreen from './screens/Plan'
 import Tax from './screens/Tax'
 import Uploads from './screens/Uploads'
+import Analyze from './screens/Analyze'
 
 const SCREENS = {
   overview: { label: 'Overview', render: () => <Overview /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
+  analyze: { label: 'Analyze', render: () => <Analyze /> },
   audit: { label: 'Trading audit', render: () => <AuditScreen /> },
   plan: { label: 'Monthly plan', render: () => <PlanScreen /> },
   tax: { label: 'Tax', render: () => <Tax /> },
@@ -21,7 +23,7 @@ const SCREENS = {
 type ScreenId = keyof typeof SCREENS
 
 const fromHash = (): ScreenId => {
-  const id = window.location.hash.slice(1)
+  const id = window.location.hash.slice(1).split('/')[0]
   return id in SCREENS ? (id as ScreenId) : 'overview'
 }
 

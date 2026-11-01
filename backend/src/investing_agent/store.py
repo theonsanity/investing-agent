@@ -56,3 +56,14 @@ market_info = sa.Table(
     sa.Column("sector", sa.Text, nullable=True),
     sa.Column("earnings", sa.Text, nullable=False),  # ISO dates, comma-separated
 )
+
+market_fundamentals = sa.Table(
+    "market_fundamentals", metadata,  # Fundamentals as JSON ("null" when the source has none)
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("data", sa.Text, nullable=False),
+)
+
+watchlist = sa.Table(
+    "watchlist", metadata,  # instruments followed without holding them
+    sa.Column("isin", sa.Text, primary_key=True),
+)

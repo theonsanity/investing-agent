@@ -11,7 +11,8 @@ from decimal import Decimal, InvalidOperation
 from investing_agent.tax import AssetClass, Transaction
 
 # Until instrument types come from the Xetra list: fund ISINs (IE/LU) named like an ETF.
-_ETF_WORDS = ("ETF", "UCITS", "MSCI", "S&P 500", "iShares", "Xtrackers", "SPDR", "Vanguard")
+_ETF_WORDS = ("ETF", "UCITS", "MSCI", "S&P 500", "iShares", "Xtrackers", "SPDR", "Vanguard",
+              "Invesco", "Amundi", "Lyxor", "WisdomTree", "VanEck", "(Acc)", "(Dist)")
 
 
 @dataclass(frozen=True)

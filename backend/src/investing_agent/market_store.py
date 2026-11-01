@@ -3,15 +3,18 @@ is asked once per instrument and then by the refresh job, never while a screen w
 
 from __future__ import annotations
 
+import dataclasses
+import json
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent.market import MarketData
-from investing_agent.store import market_closes, market_info
+from investing_agent.market import Fundamentals, MarketData
+from investing_agent.store import market_closes, market_fundamentals, market_info
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
 BATCH = 250  # rows per insert: the RDS Data API caps a statement at 65,536 characters
@@ -37,6 +40,27 @@ class StoredMarket:
     def sector(self, isin: str) -> str | None:
         sector: str | None = self._ensure(isin).sector
         return sector
+
+    def fundamentals(self, isin: str) -> Fundamentals | None:
+        with self.engine.connect() as db:
+            stored = db.execute(sa.select(market_fundamentals.c.data)
+                                .where(market_fundamentals.c.isin == isin)).scalar()
+        if stored is None:
+            return self._fetch_fundamentals(isin)
+        return _from_json(stored)
+
+    def refresh_fundamentals(self, isins: Iterable[str]) -> None:
+        """Weekly: statements change quarterly, estimates more often but slowly."""
+        for isin in sorted(set(isins)):
+            self._fetch_fundamentals(isin)
+
+    def _fetch_fundamentals(self, isin: str) -> Fundamentals | None:
+        found = self.source.fundamentals(isin)
+        data = json.dumps(None if found is None else dataclasses.asdict(found), default=str)
+        with self.engine.begin() as db:
+            db.execute(insert(market_fundamentals).values(isin=isin, data=data)
+                       .on_conflict_do_update(index_elements=["isin"], set_={"data": data}))
+        return found
 
     def refresh(self, isins: Iterable[str]) -> None:
         """Fetch what is new since the last stored close, plus a week of overlap."""
@@ -68,3 +92,23 @@ class StoredMarket:
             values = {"isin": isin, "sector": sector, "earnings": earnings}
             db.execute(insert(market_info).values(**values).on_conflict_do_update(
                 index_elements=["isin"], set_={"sector": sector, "earnings": earnings}))
+
+
+def _from_json(text: str) -> Fundamentals | None:
+    raw: dict[str, Any] | None = json.loads(text)
+    if raw is None:
+        return None
+    def number(value: str | None) -> Decimal | None:
+        return None if value is None else Decimal(value)
+
+    return Fundamentals(
+        name=raw["name"], sector=raw["sector"], years=raw["years"],
+        annual={k: [number(v) for v in vs] for k, vs in raw["annual"].items()},
+        price=number(raw["price"]), pe=number(raw["pe"]),
+        pe_history=[number(v) for v in raw["pe_history"]], peg=number(raw["peg"]),
+        ev_ebitda=number(raw["ev_ebitda"]), target_price=number(raw["target_price"]),
+        revenue_growth_next=number(raw["revenue_growth_next"]),
+        eps_growth_next=number(raw["eps_growth_next"]),
+        dividend_yield=number(raw["dividend_yield"]),
+        dividends_per_share={int(y): Decimal(v) for y, v in raw["dividends_per_share"].items()},
+    )

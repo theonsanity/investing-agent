@@ -63,3 +63,13 @@ def test_the_sales_behind_a_years_gains_are_listed(client: TestClient) -> None:
         {"on": "2025-07-10", "isin": "IE00B4L5Y983", "name": "iShares Core MSCI World UCITS ETF",
          "quantity": "10", "proceeds": "1100.00", "gain": "100.00", "taxable_gain": "70.00"},
     ]
+
+
+def test_a_fund_named_without_etf_still_gets_the_teilfreistellung(client: TestClient) -> None:
+    # Irish fund share class "(Acc)": gain 1,000 → 30% exempt → 700, under the allowance.
+    upload(client, scalable_csv(
+        '2025-01-10;10:00:00;Executed;"R1";"Invesco CoinShares Global Blockchain (Acc)";Security;Buy;IE00BGBN6P67;10;100,00;-1.000,00;0,00;0,00;EUR',
+        '2025-06-10;10:00:00;Executed;"R2";"Invesco CoinShares Global Blockchain (Acc)";Security;Sell;IE00BGBN6P67;10;200,00;2.000,00;0,00;0,00;EUR',
+    ))
+
+    assert client.get("/tax/2025").json()["allowance_used"] == "700.00"

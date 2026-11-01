@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
 from investing_agent.mail import Email
+from investing_agent.market import Fundamentals
 from investing_agent.store import metadata
 
 
@@ -32,6 +33,7 @@ class FakeMarket:
         self.closes: dict[str, dict[date, Decimal]] = {}
         self.earnings: dict[str, list[date]] = {}
         self.sectors: dict[str, str] = {}
+        self.companies: dict[str, Fundamentals] = {}
         self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
@@ -46,6 +48,9 @@ class FakeMarket:
 
     def sector(self, isin: str) -> str | None:
         return self.sectors.get(isin)
+
+    def fundamentals(self, isin: str) -> Fundamentals | None:
+        return self.companies.get(isin)
 
 
 class Outbox:

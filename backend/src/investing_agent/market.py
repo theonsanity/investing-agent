@@ -5,9 +5,40 @@ A production adapter and the test fake implement this protocol.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Protocol
+
+Series = list[Decimal | None]  # one value per year in Fundamentals.years, oldest first
+
+
+@dataclass(frozen=True)
+class Fundamentals:
+    """What the scoring needs about one company. Statement figures are in the reporting
+    currency; prices, targets and dividends per share in the trading currency. Ratios
+    that would mix the two come precomputed from the source (pe, peg, ev_ebitda)."""
+
+    name: str
+    sector: str | None
+    years: list[int]
+    annual: dict[str, Series] = field(default_factory=dict)
+    # revenue, eps, net_income, operating_income, ebitda, interest_expense, total_debt,
+    # cash, current_assets, current_liabilities, equity, invested_capital, shares,
+    # free_cash_flow, operating_cash_flow, dividends_paid (positive amounts)
+    price: Decimal | None = None
+    pe: Decimal | None = None
+    pe_history: Series = field(default_factory=list)  # year-end P/E, oldest first
+    peg: Decimal | None = None
+    ev_ebitda: Decimal | None = None
+    target_price: Decimal | None = None
+    revenue_growth_next: Decimal | None = None  # fraction, analysts' next fiscal year
+    eps_growth_next: Decimal | None = None
+    dividend_yield: Decimal | None = None  # fraction
+    dividends_per_share: dict[int, Decimal] = field(default_factory=dict)  # calendar year
+
+    def series(self, metric: str) -> Series:
+        return self.annual.get(metric) or [None] * len(self.years)
 
 
 class MarketData(Protocol):
@@ -21,6 +52,10 @@ class MarketData(Protocol):
 
     def sector(self, isin: str) -> str | None:
         """Sector name for a single stock; None if unknown."""
+        ...
+
+    def fundamentals(self, isin: str) -> Fundamentals | None:
+        """Annual statements, estimates and ratios for a company; None for ETFs/unknown."""
         ...
 
 

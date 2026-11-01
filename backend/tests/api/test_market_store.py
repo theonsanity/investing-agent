@@ -37,3 +37,21 @@ def test_the_refresh_job_brings_in_new_prices(client: TestClient, market: FakeMa
     assert client.post("/jobs/refresh-market").status_code == 200
 
     assert client.get("/risk", params={"as_of": "2025-06-03"}).json()["total_value"] == "1200.00"
+
+
+def test_the_fundamentals_job_refreshes_stored_company_data(
+        client: TestClient, market: FakeMarket) -> None:
+    from dataclasses import replace
+
+    from .test_scores import STRONG
+
+    market.set_closes(APPLE, {"2025-06-02": "100"})
+    market.companies[APPLE] = STRONG
+    bought_apple(client)
+    client.get("/scores", params={"as_of": "2025-06-03"})
+
+    market.companies[APPLE] = replace(STRONG, name="Renamed Co", peg=None)
+    assert client.post("/jobs/refresh-fundamentals").status_code == 200
+
+    report = client.get(f"/analyze/{APPLE}", params={"as_of": "2025-06-03"}).json()
+    assert next(c for c in report["checks"] if c["label"] == "PEG below 1.5")["passed"] is None

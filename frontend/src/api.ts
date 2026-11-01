@@ -41,6 +41,14 @@ export type Settings = {
   sector_limit: string; thesis_check: string; drawdown_warning: string
   drawdown_limit: string; alert_step: string; alert_reference: 'buy_price' | 'previous_close'
 }
+export type Axes = { value: number; growth: number; past: number; health: number; dividends: number }
+export type Check = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
+export type Scored = {
+  isin: string; name: string; sector: string | null; held: boolean; axes: Axes
+  total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
+  trend: 'up' | 'down' | 'sideways' | null; flags: string[]
+}
+export type Report = Scored & { checks: Check[] }
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -79,6 +87,10 @@ export const api = {
   },
   sales: (year: number) => request<Sale[]>(`/tax/${year}/sales`),
   audit: () => request<Audit>('/audit'),
+  scores: () => request<Scored[]>('/scores'),
+  analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
+  watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
+  unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
   plan: (amount: number) => request<Plan>(`/plan?amount=${amount}`),
   settings: () => request<Settings>('/settings'),
   saveSettings: (settings: Settings) =>

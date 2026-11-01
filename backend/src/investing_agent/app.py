@@ -13,11 +13,12 @@ from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import alerts, audit, plan, risk, scalable, tax
+from investing_agent import alerts, audit, plan, risk, scalable, scores, tax
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
-from investing_agent.store import alert_steps, alert_thresholds, broker_rows, settings, uploads
+from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, settings, uploads,
+                                   watchlist)
 
 
 
@@ -202,6 +203,73 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                        .on_conflict_do_update(index_elements=["isin"], set_={"step": body.step}))
         return body
 
+    def watched() -> list[str]:
+        with engine.connect() as db:
+            return [isin for (isin,) in db.execute(sa.select(watchlist.c.isin))]
+
+    @app.get("/watchlist")
+    def get_watchlist() -> list[str]:
+        return watched()
+
+    @app.put("/watchlist/{isin}")
+    def watch(isin: str) -> dict[str, str]:
+        with engine.begin() as db:
+            db.execute(insert(watchlist).values(isin=isin).on_conflict_do_nothing())
+        return {"isin": isin}
+
+    @app.delete("/watchlist/{isin}")
+    def unwatch(isin: str) -> dict[str, str]:
+        with engine.begin() as db:
+            db.execute(sa.delete(watchlist).where(watchlist.c.isin == isin))
+        return {"isin": isin}
+
+    def scored(as_of: date) -> list[dict[str, Any]]:
+        """Single stocks held plus the watchlist, each with its score and trend."""
+        rows = load_rows()
+        names = scalable.readable_names(rows)
+        held = {h.isin for h in scalable.holdings(rows, as_of) if h.asset is tax.AssetClass.STOCK}
+        universe = sorted(held | set(watched()))
+        companies = {isin: market.fundamentals(isin) for isin in universe}
+        result = []
+        for isin in universe:
+            company = companies[isin]
+            others = [c for i, c in companies.items() if i != isin and c is not None]
+            score = scores.score(company, scores.Peers.of(company, others) if company else
+                                 scores.Peers(None, None))
+            direction = scores.trend(market.daily_closes(isin, as_of - timedelta(days=400), as_of))
+            result.append({
+                "isin": isin, "name": names.get(isin) or (company.name if company else isin),
+                "sector": company.sector if company else None, "held": isin in held,
+                "axes": {axis: score.axis(axis) for axis in scores.AXES},
+                "total": score.total, "known": score.known, "gate": score.gate,
+                "trend": direction,
+                "flags": ["strong_but_falling"] if score.gate == "pass"
+                and score.total >= scores.STRONG and direction == "down" else [],
+                "checks": score.checks,
+            })
+        return result
+
+    @app.get("/scores")
+    def get_scores(as_of: date | None = None) -> list[dict[str, Any]]:
+        return [{k: v for k, v in row.items() if k != "checks"}
+                for row in scored(as_of or clock().date())]
+
+    @app.get("/analyze/{isin}")
+    def analyze(isin: str, as_of: date | None = None) -> dict[str, Any]:
+        """One stock's full report: every check with its figure, the score and the trend."""
+        today = as_of or clock().date()
+        row = next((r for r in scored(today) if r["isin"] == isin), None)
+        if row is None:  # neither held nor watched: score it alone, without peers
+            company = market.fundamentals(isin)
+            score = scores.score(company)
+            direction = scores.trend(market.daily_closes(isin, today - timedelta(days=400), today))
+            row = {"isin": isin, "name": company.name if company else isin,
+                   "sector": company.sector if company else None, "held": False,
+                   "axes": {axis: score.axis(axis) for axis in scores.AXES},
+                   "total": score.total, "known": score.known, "gate": score.gate,
+                   "trend": direction, "flags": [], "checks": score.checks}
+        return {**row, "checks": [dataclasses.asdict(c) for c in row["checks"]]}
+
     @app.post("/jobs/refresh-market")
     def refresh_market() -> dict[str, Any]:
         """Nightly job (scheduler): bring stored prices, earnings dates and sectors up to date
@@ -209,6 +277,15 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         isins = {row.isin for row in load_rows(broker_rows.c.isin != "")}
         isins.add(load_settings().benchmark_isin)
         market.refresh(isins)
+        return {"refreshed": len(isins)}
+
+    @app.post("/jobs/refresh-fundamentals")
+    def refresh_fundamentals() -> dict[str, Any]:
+        """Weekly job (scheduler): statements and estimates for held stocks and the watchlist."""
+        rows = load_rows()
+        isins = {h.isin for h in scalable.holdings(rows, clock().date())
+                 if h.asset is tax.AssetClass.STOCK} | set(watched())
+        market.refresh_fundamentals(isins)
         return {"refreshed": len(isins)}
 
     @app.post("/jobs/price-alerts")
@@ -244,5 +321,6 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["isin"], set_={"step": step}))
         return {"sent": [a.email.subject for a in found]}
 
-    app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts}
+    app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
+                      "refresh-fundamentals": refresh_fundamentals}
     return app

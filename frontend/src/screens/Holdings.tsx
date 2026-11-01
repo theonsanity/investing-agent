@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { api, type Position, type Risk } from '../api'
+import { api, type Position, type Risk, type Scored } from '../api'
 import { eur, pct } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
@@ -28,7 +28,10 @@ function rows(risk: Risk): Row[] {
   })
 }
 
-function HoldingsTable({ risk }: { risk: Risk }) {
+const TREND: Record<string, string> = { up: 'Up', down: 'Down', sideways: 'Sideways' }
+
+function HoldingsTable({ risk, scores }: { risk: Risk; scores?: Scored[] }) {
+  const byIsin = new Map(scores?.map((s) => [s.isin, s]) ?? [])
   const [sort, setSort] = useState<{ by: Column; desc: boolean }>({ by: 'value', desc: true })
   const sorted = useMemo(() => {
     const all = rows(risk)
@@ -47,6 +50,8 @@ function HoldingsTable({ risk }: { risk: Risk }) {
               <button onClick={() => setSort({ by: c.id, desc: sort.by === c.id ? !sort.desc : c.numeric })}>{c.label}</button>
             </th>
           ))}
+          <th className="num">Score</th>
+          <th>Trend</th>
           <th />
         </tr>
       </thead>
@@ -59,6 +64,15 @@ function HoldingsTable({ risk }: { risk: Risk }) {
             <td className="num">{r.value == null ? <span className="muted">no price</span> : eur(r.value)}</td>
             <td className="num">{pct(r.weight)}</td>
             <td className={`num ${r.fromPeak ? 'neg' : 'muted'}`}>{r.fromPeak ? pct(r.fromPeak) : '–'}</td>
+            <td className="num">{(() => {
+              const s = byIsin.get(r.isin)
+              if (!s) return <span className="muted">–</span>
+              return <a href={`#analyze/${r.isin}`} className={s.gate === 'fail' ? 'neg' : undefined}>
+                {s.gate === 'not_enough_data' ? 'n/a' : `${s.total}/30`}</a>
+            })()}</td>
+            <td className={byIsin.get(r.isin)?.trend === 'down' ? 'neg' : byIsin.get(r.isin)?.trend === 'up' ? 'pos' : 'muted'}>
+              {TREND[byIsin.get(r.isin)?.trend ?? ''] ?? '–'}
+            </td>
             <td>{r.flags.map((f) => <span key={f} className={`tag ${f === 'Over limit' ? 'limit' : ''}`}>{f}</span>)}</td>
           </tr>
         ))}
@@ -96,6 +110,7 @@ function Sectors({ risk }: { risk: Risk }) {
 
 export default function Holdings() {
   const risk = useLoad(api.risk)
+  const scores = useLoad(api.scores)
   return (
     <State of={risk} what="your holdings">
       {(data) => (
@@ -106,7 +121,7 @@ export default function Holdings() {
               <span className="count">{data.positions.length} positions · {eur(data.total_value)}</span>
             </div>
             <p className="note">ETFs are exempt from the single-stock limit because they are already spread out. "From peak" shows only for holdings past your re-check line.</p>
-            <HoldingsTable risk={data} />
+            <HoldingsTable risk={data} scores={scores.data} />
           </section>
           <section>
             <div className="section-head"><h2>Sectors</h2><span className="count">by value</span></div>

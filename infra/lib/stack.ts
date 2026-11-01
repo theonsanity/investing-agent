@@ -100,7 +100,7 @@ export class InvestingAgentStack extends Stack {
       })
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts'])
-    run('WeeklyRefresh', { ...berlin, minute: '0', hour: '3', weekDay: 'SUN' }, ['refresh-market'])
+    run('WeeklyRefresh', { ...berlin, minute: '0', hour: '3', weekDay: 'SUN' }, ['refresh-market', 'refresh-fundamentals'])
 
     // Web hosting: private bucket behind CloudFront; /api/* goes to the HTTP API.
     const site = new s3.Bucket(this, 'Site', {

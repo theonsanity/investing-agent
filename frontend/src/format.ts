@@ -47,3 +47,7 @@ export const etfShare = (positions: { asset: string; value: string | null }[], t
   const etf = priced.filter((p) => p.asset !== 'stock').reduce((sum, p) => sum + Number(p.value), 0)
   return total ? ((etf + toEtf) / total) * 100 : 0
 }
+
+export const AXIS_LABELS = {
+  value: 'Value', growth: 'Growth', past: 'Past performance', health: 'Health', dividends: 'Dividends',
+} as const

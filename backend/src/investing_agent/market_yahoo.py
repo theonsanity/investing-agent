@@ -17,7 +17,7 @@ from decimal import Decimal
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import close_on_or_before
+from investing_agent.market import Fundamentals, Series, close_on_or_before
 
 log = logging.getLogger(__name__)
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -33,6 +33,7 @@ class YahooMarket:
         self._history_cache: dict[str, dict[date, Decimal]] = {}
         self._earnings_cache: dict[str, list[date]] = {}
         self._sector_cache: dict[str, str] = {}
+        self._fundamentals_cache: dict[str, Fundamentals | None] = {}
         self._fx: dict[date, Decimal] = {}
 
     def _tickers(self, isin: str) -> tuple[str, ...] | None:
@@ -138,3 +139,117 @@ class YahooMarket:
                     break
             self._sector_cache[isin] = sector
         return self._sector_cache[isin] or None
+
+    def fundamentals(self, isin: str) -> Fundamentals | None:
+        """Annual statements (4-5 years), estimates and ratios from Yahoo. The home listing has
+        the fullest data: the US one for US companies, otherwise the German one first (a
+        foreign company's US over-the-counter line often lacks dividends and targets)."""
+        if isin in self._fundamentals_cache:
+            return self._fundamentals_cache[isin]
+        tickers = self._tickers(isin)
+        if tickers is None:
+            return None  # lookup failed: try again next time
+        found = None
+        for ticker in (tickers[::-1] if isin.startswith("US") else tickers):
+            try:
+                found = _yahoo_fundamentals(yf.Ticker(ticker))
+            except Exception as error:  # noqa: BLE001 - yfinance raises many kinds
+                log.warning("Yahoo fundamentals for %s failed: %s", ticker, error)
+                return None
+            if found is not None:
+                break
+        self._fundamentals_cache[isin] = found
+        return found
+
+
+STATEMENT_ROWS = {
+    "revenue": ("income_stmt", "Total Revenue"),
+    "eps": ("income_stmt", "Diluted EPS"),
+    "net_income": ("income_stmt", "Net Income"),
+    "operating_income": ("income_stmt", "Operating Income"),
+    "ebitda": ("income_stmt", "EBITDA"),
+    "interest_expense": ("income_stmt", "Interest Expense"),
+    "total_debt": ("balance_sheet", "Total Debt"),
+    "cash": ("balance_sheet", "Cash And Cash Equivalents"),
+    "current_assets": ("balance_sheet", "Current Assets"),
+    "current_liabilities": ("balance_sheet", "Current Liabilities"),
+    "equity": ("balance_sheet", "Stockholders Equity"),
+    "invested_capital": ("balance_sheet", "Invested Capital"),
+    "shares": ("balance_sheet", "Ordinary Shares Number"),
+    "free_cash_flow": ("cashflow", "Free Cash Flow"),
+    "operating_cash_flow": ("cashflow", "Operating Cash Flow"),
+    "dividends_paid": ("cashflow", "Cash Dividends Paid"),
+}
+
+
+def _decimal(value: object) -> Decimal | None:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return None if number != number else Decimal(str(number))  # NaN check
+
+
+def _estimate_growth(frame: object) -> Decimal | None:
+    try:
+        return _decimal(frame.loc["+1y", "growth"])  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - missing estimates
+        return None
+
+
+def _yahoo_fundamentals(ticker: yf.Ticker) -> Fundamentals | None:
+    info = ticker.info or {}
+    if info.get("quoteType") not in (None, "EQUITY"):
+        return None  # ETFs and funds have no company statements
+    income = ticker.income_stmt
+    if income is None or income.empty:
+        return None
+    statements = {"income_stmt": income, "balance_sheet": ticker.balance_sheet,
+                  "cashflow": ticker.cashflow}
+    dates = sorted(income.columns)
+    years = [d.year for d in dates]
+    annual: dict[str, Series] = {}
+    for metric, (statement, row) in STATEMENT_ROWS.items():
+        frame = statements[statement]
+        values: Series = []
+        for d in dates:
+            value = (_decimal(frame.at[row, d])
+                     if frame is not None and row in frame.index and d in frame.columns else None)
+            values.append(abs(value) if value is not None and metric in
+                          ("dividends_paid", "interest_expense") else value)
+        annual[metric] = values
+
+    price = _decimal(info.get("currentPrice") or info.get("regularMarketPrice"))
+    pe = _decimal(info.get("trailingPE"))
+    # Year-end P/E from prices and annual EPS. EPS is in the reporting currency, prices in
+    # the trading currency; today's P/E gives the conversion, assumed constant over the years.
+    pe_history: Series = []
+    eps = annual["eps"]
+    if price and pe and eps and eps[-1] and eps[-1] > 0:
+        to_trading = price / (pe * eps[-1])
+        history = ticker.history(period="6y", auto_adjust=False)["Close"]
+        for d, e in zip(dates, eps):
+            before = history[history.index.tz_localize(None) <= d] if len(history) else history
+            year_end = _decimal(before.iloc[-1]) if len(before) else None
+            pe_history.append(year_end / (e * to_trading) if year_end and e and e > 0 else None)
+
+    dividends = ticker.dividends
+    this_year = date.today().year
+    per_year: dict[int, Decimal] = {}
+    for when, amount in dividends.items():
+        if when.year < this_year:  # the current year is still incomplete
+            per_year[when.year] = per_year.get(when.year, Decimal(0)) + Decimal(str(amount))
+    rate = _decimal(info.get("dividendRate"))
+
+    return Fundamentals(
+        name=str(info.get("longName") or info.get("shortName") or ticker.ticker),
+        sector=info.get("sector"),
+        years=years, annual=annual, price=price, pe=pe, pe_history=pe_history,
+        peg=_decimal(info.get("trailingPegRatio") or info.get("pegRatio")),
+        ev_ebitda=_decimal(info.get("enterpriseToEbitda")),
+        target_price=_decimal(info.get("targetMeanPrice")),
+        revenue_growth_next=_estimate_growth(ticker.revenue_estimate),
+        eps_growth_next=_estimate_growth(ticker.earnings_estimate),
+        dividend_yield=rate / price if rate and price else None,
+        dividends_per_share=dict(sorted(per_year.items())[-6:]),
+    )
