@@ -14,9 +14,9 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
-from investing_agent.analyst import MoveContext, MoveView
+from investing_agent.analyst import MoveContext, MoveView, PreviewContext, PreviewView
 from investing_agent.mail import Email
-from investing_agent.market import Fundamentals, NewsItem
+from investing_agent.market import EarningsEvent, Fundamentals, NewsItem
 from investing_agent.store import metadata
 
 
@@ -36,6 +36,7 @@ class FakeMarket:
         self.sectors: dict[str, str] = {}
         self.companies: dict[str, Fundamentals] = {}
         self.headlines: dict[str, list[NewsItem]] = {}
+        self.events: dict[str, list[EarningsEvent]] = {}
         self.price_requests = 0
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
@@ -46,7 +47,10 @@ class FakeMarket:
         return {d: p for d, p in self.closes.get(isin, {}).items() if start <= d <= end}
 
     def earnings_dates(self, isin: str) -> list[date]:
-        return self.earnings.get(isin, [])
+        return self.earnings.get(isin, []) + [e.when.date() for e in self.events.get(isin, [])]
+
+    def earnings_events(self, isin: str) -> list[EarningsEvent]:
+        return self.events.get(isin, [])
 
     def sector(self, isin: str) -> str | None:
         return self.sectors.get(isin)
@@ -68,10 +72,15 @@ class FakeAnalyst:
             reason="The move reflects better earnings, not a broken story.",
             risk="Guidance cut at the next report.")
         self.seen: list[MoveContext] = []
+        self.previews: list[PreviewContext] = []
 
     def explain_move(self, context: MoveContext) -> MoveView | None:
         self.seen.append(context)
         return self.view
+
+    def preview(self, context: PreviewContext) -> PreviewView | None:
+        self.previews.append(context)
+        return PreviewView(watch=[f"{context.name}: cloud growth", "Gross margin", "Guidance"])
 
 
 class Outbox:

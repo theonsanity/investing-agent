@@ -13,14 +13,15 @@ from fastapi import FastAPI, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import alerts, audit, journal, plan, risk, scalable, scores, tax
-from investing_agent.analyst import Analyst, MoveContext
+from investing_agent import alerts, audit, earnings, journal, plan, risk, scalable, scores, tax
+from investing_agent.analyst import Analyst, MoveContext, PreviewContext
 from investing_agent.mail import Email
 from investing_agent.mail import EmailSender, LogSender
-from investing_agent.market import MarketData
+from investing_agent.market import MarketData, close_on_or_before
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import (alert_steps, alert_thresholds, broker_rows, paper_start,
-                                   recommendations, settings, trend_state, uploads, watchlist)
+                                   previewed, recommendations, settings, trend_state, uploads,
+                                   watchlist)
 
 
 
@@ -411,6 +412,81 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                 db.execute(insert(trend_state).values(isin=row["isin"], **values)
                            .on_conflict_do_update(index_elements=["isin"], set_=values))
 
+    @app.post("/jobs/earnings-preview")
+    def earnings_preview() -> dict[str, Any]:
+        """Evening job: one email for the reports due in the next two trading days."""
+        today = clock().date()
+        window = set(earnings.next_trading_days(today))
+        rows = load_rows()
+        names = scalable.readable_names(rows)
+        held = {h.isin: h for h in scalable.holdings(rows, today)
+                if h.asset is tax.AssetClass.STOCK}
+        with engine.connect() as db:
+            done = {(isin, on) for isin, on in db.execute(sa.select(previewed))}
+        due = []
+        for isin in sorted(set(held) | set(watched())):
+            for event in market.earnings_events(isin):
+                local_day = earnings.local(event).date()
+                if local_day in window and (isin, local_day) not in done:
+                    company = market.fundamentals(isin)
+                    due.append(earnings.Due(isin, names.get(isin) or (company.name if company
+                                                                       else isin), event))
+        due.sort(key=lambda d: d.event.when)
+        if not due:
+            return {"sent": 0}
+
+        events_by_tax = scalable.tax_transactions(rows)
+        cost = tax.average_cost(events_by_tax)
+        allowance = load_settings().sparerpauschbetrag
+        sections = []
+        for d in due:
+            moment = earnings.local(d.event)
+            company = market.fundamentals(d.isin)
+            history = market.earnings_events(d.isin)
+            closes = market.daily_closes(d.isin, today - timedelta(days=1200), today)
+            expect = [f"EPS {d.event.eps_estimate}"] if d.event.eps_estimate is not None else []
+            if company and company.revenue_estimate_quarter:
+                expect.append(f"revenue {company.revenue_estimate_quarter / 10**9:.1f} bn")
+            last = earnings.last_quarter(history, d.event.when)
+            move = earnings.typical_move(closes, history, d.event.when)
+            lines = [f"{d.name} ({d.isin})",
+                     f"{earnings.short_date(moment.date())}, {moment:%H:%M} CET "
+                     f"({earnings.session(moment)})"]
+            if expect:
+                lines.append(f"Analysts expect {', '.join(expect)}.")
+            if last:
+                lines.append(f"Last quarter: {last}.")
+            if move is not None:
+                lines.append(f"Typical move on report days: {move:.1f}%.")
+            holding = held.get(d.isin)
+            price = close_on_or_before(closes, today)
+            if holding and price is not None:
+                value = holding.quantity * price
+                gain = value - cost.get(d.isin, price) * holding.quantity
+                sale = tax.simulate_sale(events_by_tax, d.isin, holding.quantity, price, today,
+                                         allowance=allowance)
+                lines.append(f"You hold {holding.quantity.normalize():f} shares worth "
+                             f"€{value:,.2f} ({'+' if gain >= 0 else '−'}€{abs(gain):,.2f} "
+                             "since buying).")
+                lines.append(f"Selling all now: tax €{sale.tax_due:,.2f}, "
+                             f"you keep €{sale.net_proceeds:,.2f}.")
+            else:
+                lines.append("On your watchlist; you don't hold it.")
+            score = scores.score(company) if company else None
+            view = analyst.preview(PreviewContext(
+                d.name, d.isin, moment.replace(tzinfo=None), ", ".join(expect) or "no estimates",
+                last or "no earlier report", "no score" if score is None
+                else f"{score.total}/30, quality gate {score.gate}",
+                market.news(d.isin))) if analyst else None
+            if view and view.watch:
+                lines.append("To watch:\n" + "\n".join(f"- {w}" for w in view.watch))
+            sections.append("\n".join(lines))
+        mailer.send(Email(earnings.subject(due), "\n\n".join(sections) + alerts.DISCLAIMER))
+        with engine.begin() as db:
+            for d in due:
+                db.execute(insert(previewed).values(isin=d.isin, on=d.day).on_conflict_do_nothing())
+        return {"sent": len(due)}
+
     @app.post("/jobs/price-alerts")
     def price_alerts() -> dict[str, Any]:
         """Daily job (scheduler): email holdings that moved another step from the buy price.
@@ -465,5 +541,6 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return {"sent": [a.email.subject for a in found]}
 
     app.state.jobs = {"refresh-market": refresh_market, "price-alerts": price_alerts,
-                      "refresh-fundamentals": refresh_fundamentals}
+                      "refresh-fundamentals": refresh_fundamentals,
+                      "earnings-preview": earnings_preview}
     return app

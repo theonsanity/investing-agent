@@ -12,15 +12,15 @@ import dataclasses
 import json
 import time
 from collections.abc import Iterable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent.market import Fundamentals, MarketData, NewsItem
-from investing_agent.store import market_fundamentals, market_series
+from investing_agent.market import EarningsEvent, Fundamentals, MarketData, NewsItem
+from investing_agent.store import market_events, market_fundamentals, market_series
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
 CACHE_FOR = 600.0  # seconds; the refresh jobs run in another process
@@ -32,6 +32,7 @@ class _Series:
     closes: dict[date, Decimal]
     sector: str | None
     earnings: list[date]
+    events: list[EarningsEvent] = dataclasses.field(default_factory=list)
 
 
 class StoredMarket:
@@ -52,6 +53,9 @@ class StoredMarket:
 
     def sector(self, isin: str) -> str | None:
         return self._get(isin).sector
+
+    def earnings_events(self, isin: str) -> list[EarningsEvent]:
+        return self._get(isin).events
 
     def news(self, isin: str) -> list[NewsItem]:
         """Headlines are read fresh from the source: they only matter on the day."""
@@ -80,6 +84,11 @@ class StoredMarket:
                 for row in db.execute(sa.select(market_series)
                                       .where(market_series.c.isin.in_(page))):
                     series[row.isin] = _series_from_row(row.closes, row.sector, row.earnings)
+            for page in _pages(isins):
+                for isin, events in db.execute(sa.select(market_events)
+                                               .where(market_events.c.isin.in_(page))):
+                    if isin in series:
+                        series[isin].events = _events_from_json(events)
             fundamentals: dict[str, Fundamentals | None] = {}
             for page in _pages(companies):
                 for isin, data in db.execute(sa.select(market_fundamentals)
@@ -106,13 +115,19 @@ class StoredMarket:
     def _fetch(self, isin: str, start: date) -> None:
         closes = dict(self._series[isin].closes) if isin in self._series else {}
         closes.update(self.source.daily_closes(isin, start, date.max))
-        entry = _Series(closes, self.source.sector(isin), self.source.earnings_dates(isin))
+        entry = _Series(closes, self.source.sector(isin), self.source.earnings_dates(isin),
+                        self.source.earnings_events(isin))
         values = {"closes": json.dumps({d.isoformat(): str(p) for d, p in sorted(closes.items())}),
                   "sector": entry.sector,
                   "earnings": ",".join(d.isoformat() for d in entry.earnings)}
         with self.engine.begin() as db:
             db.execute(insert(market_series).values(isin=isin, **values)
                        .on_conflict_do_update(index_elements=["isin"], set_=values))
+            events = json.dumps([{"when": e.when.isoformat(), "eps_estimate": e.eps_estimate,
+                                  "eps_reported": e.eps_reported} for e in entry.events],
+                                default=str)
+            db.execute(insert(market_events).values(isin=isin, events=events)
+                       .on_conflict_do_update(index_elements=["isin"], set_={"events": events}))
         self._series[isin] = entry
 
     def _fetch_fundamentals(self, isin: str) -> Fundamentals | None:
@@ -134,6 +149,14 @@ def _series_from_row(closes: str, sector: str | None, earnings: str) -> _Series:
                    sector, [date.fromisoformat(d) for d in earnings.split(",") if d])
 
 
+def _events_from_json(text: str) -> list[EarningsEvent]:
+    def number(value: str | None) -> Decimal | None:
+        return None if value is None else Decimal(value)
+
+    return [EarningsEvent(datetime.fromisoformat(e["when"]), number(e["eps_estimate"]),
+                          number(e["eps_reported"])) for e in json.loads(text)]
+
+
 def _from_json(text: str) -> Fundamentals | None:
     raw: dict[str, Any] | None = json.loads(text)
     if raw is None:
@@ -152,4 +175,5 @@ def _from_json(text: str) -> Fundamentals | None:
         eps_growth_next=number(raw["eps_growth_next"]),
         dividend_yield=number(raw["dividend_yield"]),
         dividends_per_share={int(y): Decimal(v) for y, v in raw["dividends_per_share"].items()},
+        revenue_estimate_quarter=number(raw.get("revenue_estimate_quarter")),
     )

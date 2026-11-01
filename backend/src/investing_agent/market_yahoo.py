@@ -20,7 +20,7 @@ from decimal import Decimal
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import Fundamentals, NewsItem, Series, close_on_or_before
+from investing_agent.market import EarningsEvent, Fundamentals, NewsItem, Series, close_on_or_before
 
 log = logging.getLogger(__name__)
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
@@ -34,7 +34,7 @@ class YahooMarket:
         self.start = history_start
         self._ticker_cache: dict[str, tuple[str, ...]] = {}
         self._history_cache: dict[str, dict[date, Decimal]] = {}
-        self._earnings_cache: dict[str, list[date]] = {}
+        self._earnings_cache: dict[str, list[EarningsEvent]] = {}
         self._sector_cache: dict[str, str] = {}
         self._fundamentals_cache: dict[str, Fundamentals | None] = {}
         self._fx: dict[date, Decimal] = {}
@@ -109,19 +109,26 @@ class YahooMarket:
         return {d: p for d, p in self._history(isin).items() if start <= d <= end}
 
     def earnings_dates(self, isin: str) -> list[date]:
-        """Past and announced report dates; the US listing knows them best."""
+        return [e.when.date() for e in self.earnings_events(isin)]
+
+    def earnings_events(self, isin: str) -> list[EarningsEvent]:
+        """Past and announced reports with EPS estimate and result; the US listing knows them
+        best. Times come in New York time and are stored as UTC."""
         if isin not in self._earnings_cache:
             tickers = self._tickers(isin)
             if tickers is None:
                 return []
-            found: list[date] = []
+            found: list[EarningsEvent] = []
             for ticker in tickers[::-1]:
                 try:
                     frame = yf.Ticker(ticker).get_earnings_dates(limit=40)
                 except Exception:  # noqa: BLE001 - Yahoo raises for listings without reports
                     continue
                 if frame is not None and not frame.empty:
-                    found = sorted({ts.date() for ts in frame.index})
+                    found = sorted((EarningsEvent(
+                        ts.tz_convert("UTC").tz_localize(None).to_pydatetime(),
+                        _decimal(row.get("EPS Estimate")), _decimal(row.get("Reported EPS")))
+                        for ts, row in frame.iterrows()), key=lambda e: e.when)
                     break
             self._earnings_cache[isin] = found  # ETFs and many listings have none
         return self._earnings_cache[isin]
@@ -248,6 +255,13 @@ def _decimal(value: object) -> Decimal | None:
     return None if number != number else Decimal(str(number))  # NaN check
 
 
+def _quarter_revenue(frame: object) -> Decimal | None:
+    try:
+        return _decimal(frame.loc["0q", "avg"])  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - missing estimates
+        return None
+
+
 def _estimate_growth(frame: object) -> Decimal | None:
     try:
         return _decimal(frame.loc["+1y", "growth"])  # type: ignore[attr-defined]
@@ -310,4 +324,5 @@ def _yahoo_fundamentals(ticker: yf.Ticker) -> Fundamentals | None:
         eps_growth_next=_estimate_growth(ticker.earnings_estimate),
         dividend_yield=rate / price if rate and price else None,
         dividends_per_share=dict(sorted(per_year.items())[-6:]),
+        revenue_estimate_quarter=_quarter_revenue(ticker.revenue_estimate),
     )

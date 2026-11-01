@@ -14,6 +14,13 @@ Series = list[Decimal | None]
 
 
 @dataclass(frozen=True)
+class EarningsEvent:
+    when: datetime  # UTC, naive
+    eps_estimate: Decimal | None
+    eps_reported: Decimal | None  # None until reported
+
+
+@dataclass(frozen=True)
 class NewsItem:
     published: datetime
     title: str
@@ -44,6 +51,7 @@ class Fundamentals:
     eps_growth_next: Decimal | None = None
     dividend_yield: Decimal | None = None  # fraction
     dividends_per_share: dict[int, Decimal] = field(default_factory=dict)  # calendar year
+    revenue_estimate_quarter: Decimal | None = None  # analysts, the quarter being reported next
 
     def series(self, metric: str) -> Series:
         return self.annual.get(metric) or [None] * len(self.years)
@@ -68,6 +76,10 @@ class MarketData(Protocol):
 
     def news(self, isin: str) -> list[NewsItem]:
         """Recent headlines about the company, newest first; empty if none."""
+        ...
+
+    def earnings_events(self, isin: str) -> list[EarningsEvent]:
+        """Past and announced earnings reports with estimates, oldest first."""
         ...
 
 

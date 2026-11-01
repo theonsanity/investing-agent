@@ -91,3 +91,15 @@ trend_state = sa.Table(
     sa.Column("trend", sa.Text, nullable=True),
     sa.Column("strong_but_falling", sa.Boolean, nullable=False),
 )
+
+market_events = sa.Table(
+    "market_events", metadata,  # earnings reports per instrument (JSON list), with the series
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("events", sa.Text, nullable=False),
+)
+
+previewed = sa.Table(
+    "previewed", metadata,  # earnings reports already announced in a pre-earnings email
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("on", sa.Date, primary_key=True),
+)

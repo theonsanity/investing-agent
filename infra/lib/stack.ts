@@ -113,7 +113,7 @@ export class InvestingAgentStack extends Stack {
         target: new targets.LambdaInvoke(jobs, { input: scheduler.ScheduleTargetInput.fromObject({ jobs: jobNames }) }),
       })
     const berlin = { timeZone: TimeZone.EUROPE_BERLIN }
-    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts'])
+    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'price-alerts', 'earnings-preview'])
     run('WeeklyRefresh', { ...berlin, minute: '0', hour: '3', weekDay: 'SUN' }, ['refresh-market', 'refresh-fundamentals'])
 
     // Web hosting: private bucket behind CloudFront; /api/* goes to the HTTP API.

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 
@@ -41,8 +42,26 @@ class MoveView(BaseModel):
     risk: str = Field(description="One sentence: what would prove this view wrong.")
 
 
+@dataclass(frozen=True)
+class PreviewContext:
+    name: str
+    isin: str
+    when: datetime  # local (CET) time of the report
+    expectations: str  # e.g. "EPS 1.80, revenue 96.6 bn"
+    last_quarter: str  # e.g. "EPS 1.50 vs 1.60 expected (miss)"
+    score: str
+    headlines: list[NewsItem] = field(default_factory=list)
+
+
+class PreviewView(BaseModel):
+    watch: list[str] = Field(max_length=3, description="The 2-3 numbers or statements in this "
+                             "report that matter most for the investment thesis, each one short.")
+
+
 class Analyst(Protocol):
     def explain_move(self, context: MoveContext) -> MoveView | None: ...
+
+    def preview(self, context: PreviewContext) -> PreviewView | None: ...
 
 
 SYSTEM = """You are a careful equity analyst writing for one private investor in Germany who \
@@ -59,6 +78,14 @@ def _move_prompt(c: MoveContext) -> str:
             f"{c.price:.2f} EUR. The investor holds {c.shares:f} shares.\n"
             f"Fundamentals and trend: {c.score}.\nRecent headlines:\n{news}\n\n"
             "Explain the move and suggest what to consider.")
+
+
+def _preview_prompt(c: PreviewContext) -> str:
+    news = "\n".join(f"- {n.published:%Y-%m-%d} {n.publisher}: {n.title}" for n in c.headlines[:10]) \
+        or "- (no recent headlines found)"
+    return (f"{c.name} ({c.isin}) reports earnings on {c.when:%a %d %b %Y}. Analysts expect "
+            f"{c.expectations}. Last quarter: {c.last_quarter}. Fundamentals and trend: {c.score}.\n"
+            f"Recent headlines:\n{news}\n\nWhat should the investor watch in this report?")
 
 
 class BedrockAnalyst:
@@ -90,3 +117,23 @@ class BedrockAnalyst:
             return None
         view: MoveView = response.parsed_output
         return view
+
+    def preview(self, context: PreviewContext) -> PreviewView | None:
+        return self._ask(_preview_prompt(context), PreviewView, context.isin)
+
+    def _ask(self, prompt: str, shape: type[PreviewView], isin: str) -> PreviewView | None:
+        import anthropic
+
+        try:
+            response = self.client.messages.parse(
+                model=self.model, max_tokens=4000, system=SYSTEM,
+                output_config={"effort": "low"},
+                messages=[{"role": "user", "content": prompt}], output_format=shape)
+        except anthropic.APIError as error:
+            log.warning("analyst unavailable for %s: %s", isin, error)
+            return None
+        if response.stop_reason != "end_turn" or response.parsed_output is None:
+            log.warning("analyst gave no view for %s: %s", isin, response.stop_reason)
+            return None
+        result: PreviewView = response.parsed_output
+        return result
