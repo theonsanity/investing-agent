@@ -803,6 +803,19 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                  "scored_on": r.scored_on.isoformat(), "held": r.isin in held,
                  "watched": r.isin in watching} for r in rows]
 
+    def new_candidates() -> list[dict[str, Any]]:
+        """The best stocks not yet held or watched, one listing per company (a share and its ADR
+        have separate ISINs but the same name)."""
+        with engine.connect() as db:
+            taken = set(db.scalars(sa.select(instruments.c.name).where(
+                instruments.c.isin.in_(sorted(set().union(*owned_or_watched(clock().date())))))))
+        found: list[dict[str, Any]] = []
+        for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up"):
+            if not r["held"] and not r["watched"] and r["name"] not in taken:
+                found.append(r)
+                taken.add(r["name"])
+        return found[:universe.CANDIDATES]
+
     @app.get("/screener")
     def screener(gate: str | None = None, min_total: int = 0, sector: str | None = None,
                  trend: str | None = None, limit: int = Query(300, le=1000)
@@ -897,9 +910,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "movers": movers, "changes": changes, "risks": risks,
             "ahead": [{k: v for k, v in a.items() if k != "at"} for a in ahead],
             "tax": tax_line,
-            "candidates": [] if picks_are_off() else [
-                r for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up")
-                if not r["held"] and not r["watched"]][:universe.CANDIDATES],
+            "candidates": [] if picks_are_off() else new_candidates(),
             "summary": None if summary is None else {
                 "on": summary.on.isoformat(), "text": summary.summary,
                 "focus": json.loads(summary.focus)},

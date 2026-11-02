@@ -18,6 +18,7 @@ from .conftest import FakeClock, FakeMarket, FakeVenues, Outbox, scalable_csv, u
 from .test_scores import STRONG, WEAK_BALANCE
 
 ASML, SMALL, FUND, ADOBE = "NL0010273215", "US0000000001", "IE00B4L5Y983", "US00724F1012"
+ASML_ADR = "USN070592100"
 SATURDAY = datetime(2025, 6, 7, 2, 0)
 
 
@@ -131,6 +132,25 @@ def test_the_weekly_briefing_lists_new_candidates(
         in outbox.sent[0].body
 
     client.put(f"/watchlist/{ASML}")
+    assert client.get("/briefing").json()["candidates"] == []
+
+
+def test_a_company_listed_twice_takes_one_candidate_slot(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
+    universe(market, venues)
+    venues.isins = {ASML, SMALL, FUND, ADOBE, ASML_ADR}
+    market.listings[ASML_ADR] = Listing("ASML Holding", True, ("ASMLY",))
+    market.caps[ASML_ADR] = D("240e9")
+    market.companies[ASML_ADR] = replace(STRONG, name="ASML Holding")
+    market.set_closes(ASML_ADR, rising())
+    clock.now = SATURDAY
+    run(client, "universe-list")
+    run(client, "universe")
+    clock.now = datetime(2025, 6, 7, 9, 0)
+
+    assert [c["isin"] for c in client.get("/briefing").json()["candidates"]] == [ASML]
+
+    client.put(f"/watchlist/{ASML}")  # following one listing covers the company
     assert client.get("/briefing").json()["candidates"] == []
 
 
