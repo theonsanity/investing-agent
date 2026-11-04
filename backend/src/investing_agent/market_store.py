@@ -25,7 +25,7 @@ from investing_agent.store import market_events, market_fundamentals, market_ser
 
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
 CACHE_FOR = 600.0  # seconds; the refresh jobs run in another process
-PAGE = 20  # instruments per query: a Data API response is capped at 1 MB
+PAGE_BYTES = 500_000  # per query: a Data API response is capped at 1 MB, with some overhead
 
 
 @dataclasses.dataclass
@@ -95,20 +95,19 @@ class StoredMarket:
         if time.monotonic() - self._loaded_at < CACHE_FOR:
             return
         with self.engine.connect() as db:
-            isins = [i for (i,) in db.execute(sa.select(market_series.c.isin))]
-            companies = [i for (i,) in db.execute(sa.select(market_fundamentals.c.isin))]
             series: dict[str, _Series] = {}
-            for page in _pages(isins):
+            for page in _pages(db, market_series.c.isin, market_series.c.closes,
+                               market_series.c.earnings):
                 for row in db.execute(sa.select(market_series)
                                       .where(market_series.c.isin.in_(page))):
                     series[row.isin] = _series_from_row(row.closes, row.sector, row.earnings)
-            for page in _pages(isins):
+            for page in _pages(db, market_events.c.isin, market_events.c.events):
                 for isin, events in db.execute(sa.select(market_events)
                                                .where(market_events.c.isin.in_(page))):
                     if isin in series:
                         series[isin].events = _events_from_json(events)
             fundamentals: dict[str, Fundamentals | None] = {}
-            for page in _pages(companies):
+            for page in _pages(db, market_fundamentals.c.isin, market_fundamentals.c.data):
                 for isin, data in db.execute(sa.select(market_fundamentals)
                                              .where(market_fundamentals.c.isin.in_(page))):
                     fundamentals[isin] = _from_json(data)
@@ -158,8 +157,19 @@ class StoredMarket:
         return found
 
 
-def _pages(items: list[str]) -> list[list[str]]:
-    return [items[i:i + PAGE] for i in range(0, len(items), PAGE)]
+def _pages(db: sa.Connection, isin: sa.Column[str], *texts: sa.Column[Any]) -> list[list[str]]:
+    """Split the instruments into queries that stay under PAGE_BYTES of the given columns.
+    Sizes are stored data, so the pages stay within the limit as price histories grow."""
+    size = sum((sa.func.coalesce(sa.func.octet_length(t), 0) for t in texts), sa.literal(0))
+    pages: list[list[str]] = []
+    room = 0
+    for name, bytes_ in db.execute(sa.select(isin, size)):
+        if bytes_ > room:
+            pages.append([])
+            room = PAGE_BYTES
+        pages[-1].append(name)
+        room -= bytes_
+    return pages
 
 
 def _series_from_row(closes: str, sector: str | None, earnings: str) -> _Series:
