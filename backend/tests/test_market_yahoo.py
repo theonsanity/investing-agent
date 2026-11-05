@@ -89,3 +89,47 @@ def test_a_us_listing_is_still_converted_from_dollars(rates: Rates) -> None:
     market = YahooMarket()
     market.remember("X", ("X",))
     assert close(market, "X") == Decimal("44.52") / Decimal("1.17")
+
+
+class TwoListings:
+    """A German listing (more days, but behind) and a US listing with its own length."""
+    us_days = 95
+
+    def __init__(self, symbol: str) -> None:
+        self.symbol = symbol
+
+    def history(self, start: str, auto_adjust: bool) -> pd.DataFrame:
+        german = self.symbol.endswith(".DE")
+        days = pd.bdate_range(end="2026-11-03" if german else "2026-11-04",
+                              periods=100 if german else self.us_days)
+        return pd.DataFrame({"Close": [10.0 if german else 11.7] * len(days)}, index=days)
+
+
+def newest(market: YahooMarket, isin: str) -> tuple[date, Decimal]:
+    closes = market.daily_closes(isin, date(2020, 1, 1), date(2026, 11, 5))
+    return max(closes), closes[max(closes)]
+
+
+def test_a_us_company_uses_its_us_listing_when_the_history_is_nearly_as_long(
+        rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    market = YahooMarket()
+    market.remember("US0000000001", ("X.DE", "X"))
+    assert newest(market, "US0000000001") == (date(2026, 11, 4), Decimal("11.7") / Decimal("1.17"))
+
+
+def test_a_short_us_history_does_not_replace_a_long_german_one(
+        rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TwoListings, "us_days", 30)
+    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    market = YahooMarket()
+    market.remember("US0000000001", ("X.DE", "X"))
+    assert newest(market, "US0000000001") == (date(2026, 11, 3), Decimal("10.0"))
+
+
+def test_a_european_fund_keeps_its_german_listing_over_a_thin_us_line(
+        rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    market = YahooMarket()
+    market.remember("IE0000000001", ("X.DE", "X"))
+    assert newest(market, "IE0000000001") == (date(2026, 11, 3), Decimal("10.0"))

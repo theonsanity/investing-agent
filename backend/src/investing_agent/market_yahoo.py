@@ -33,6 +33,7 @@ ECB_RATES = {"USD": ECB_USD, "CAD": ECB_USD.replace("D.USD.EUR", "D.CAD.EUR")}
 # Receipts OpenFIGI maps to no listing Yahoo prices: SK Hynix GDR (Frankfurt, EUR) and
 # NVIDIA CDR (Toronto, CAD; one receipt is a fraction of a share, so NVDA's price won't do).
 FIXED_TICKERS = {"US78392B1070": ("HY9H.F",), "CA67080A1093": ("NVDA.TO",)}
+NEARLY_COMPLETE = 0.9  # share of the longest history a US listing needs to be preferred
 XETRA_COMPOSITE = "GR"  # OpenFIGI's German composite code; Yahoo lists it as <ticker>.DE
 FIGI_BATCH = 10  # jobs per OpenFIGI request without an API key
 FIGI_PAUSE = 2.5  # seconds between requests: the free tier allows 25 a minute
@@ -135,13 +136,14 @@ class YahooMarket:
         return self._fx[currency]
 
     def _history(self, isin: str) -> dict[date, Decimal]:
-        """The listing with the longest history, in EUR. Yahoo's German (.DE) series are
-        often only weeks long, so the US listing usually wins (spec: signals use the
-        primary listing). Closes are split-adjusted by Yahoo."""
+        """The primary listing's closes in EUR, split-adjusted by Yahoo: the US listing for a
+        US company when its history is nearly complete (Yahoo's German series have more days
+        but can be a day behind), otherwise the longest. Foreign companies' and funds' US
+        lines are thin over-the-counter quotes, so those stay on the longest listing."""
         if isin in self._history_cache:
             return self._history_cache[isin]
         tickers = self._tickers(isin)
-        best: dict[date, Decimal] = {}
+        listings: dict[str, dict[date, Decimal]] = {}
         failed = tickers is None
         for ticker in tickers or ():
             try:
@@ -151,16 +153,18 @@ class YahooMarket:
                 log.warning("Yahoo history for %s failed: %s", ticker, error)
                 failed = True
                 continue
-            if frame is None or frame.empty or len(frame) <= len(best):
-                continue
-            closes = {ts.date(): Decimal(str(round(float(c), 4)))
-                      for ts, c in frame["Close"].dropna().items()}
+            if frame is not None and not frame.empty:
+                listings[ticker] = {ts.date(): Decimal(str(round(float(c), 4)))
+                                    for ts, c in frame["Close"].dropna().items()}
+        best: dict[date, Decimal] = {}
+        if listings:
+            ticker = _primary_listing(isin, listings)
+            best = listings[ticker]
             currency = _currency(ticker)
             if currency != "EUR":
                 fx = self._per_eur(currency)
-                closes = {d: p / rate for d, p in closes.items()
-                          if (rate := close_on_or_before(fx, d)) is not None}
-            best = closes
+                best = {d: p / rate for d, p in best.items()
+                        if (rate := close_on_or_before(fx, d)) is not None}
         if best or not failed:
             self._history_cache[isin] = best
         return best
@@ -256,6 +260,15 @@ def _currency(ticker: str) -> str:
     if ticker.endswith((".DE", ".F")):
         return "EUR"
     return "CAD" if ticker.endswith(".TO") else "USD"
+
+
+def _primary_listing(isin: str, listings: dict[str, dict[date, Decimal]]) -> str:
+    longest = max(listings, key=lambda t: len(listings[t]))
+    if isin.startswith("US"):
+        for ticker, closes in listings.items():
+            if _currency(ticker) == "USD" and len(closes) >= NEARLY_COMPLETE * len(listings[longest]):
+                return ticker
+    return longest
 
 
 def _listing_tickers(data: list[dict[str, str]]) -> tuple[str, ...]:

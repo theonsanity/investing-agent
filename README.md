@@ -42,7 +42,7 @@ All times are Berlin time.
 
 Stock commentary comes from an AI analyst (Claude on Amazon Bedrock). Budget alarms email you if running costs get too high.
 
-Prices are daily closes in euros from Yahoo Finance. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
+Prices are daily closes in euros from Yahoo Finance, so totals can differ from Scalable's live prices. US companies use their US listing, converted at the ECB rate. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
 
 ## Run it locally
 
