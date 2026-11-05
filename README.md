@@ -42,6 +42,8 @@ All times are Berlin time.
 
 Stock commentary comes from an AI analyst (Claude on Amazon Bedrock). Budget alarms email you if running costs get too high.
 
+Prices are daily closes in euros from Yahoo Finance. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
+
 ## Run it locally
 
 You need [uv](https://docs.astral.sh/uv/) and Node 22. Local data stays in `backend/.data/`, which git ignores.

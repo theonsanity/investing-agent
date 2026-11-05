@@ -29,6 +29,10 @@ log = logging.getLogger(__name__)
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 OPENFIGI = "https://api.openfigi.com/v3/mapping"
 ECB_USD = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata"
+ECB_RATES = {"USD": ECB_USD, "CAD": ECB_USD.replace("D.USD.EUR", "D.CAD.EUR")}
+# Receipts OpenFIGI maps to no listing Yahoo prices: SK Hynix GDR (Frankfurt, EUR) and
+# NVIDIA CDR (Toronto, CAD; one receipt is a fraction of a share, so NVDA's price won't do).
+FIXED_TICKERS = {"US78392B1070": ("HY9H.F",), "CA67080A1093": ("NVDA.TO",)}
 XETRA_COMPOSITE = "GR"  # OpenFIGI's German composite code; Yahoo lists it as <ticker>.DE
 FIGI_BATCH = 10  # jobs per OpenFIGI request without an API key
 FIGI_PAUSE = 2.5  # seconds between requests: the free tier allows 25 a minute
@@ -45,7 +49,7 @@ class YahooMarket:
         self._earnings_cache: dict[str, list[EarningsEvent]] = {}
         self._sector_cache: dict[str, str] = {}
         self._fundamentals_cache: dict[str, Fundamentals | None] = {}
-        self._fx: dict[date, Decimal] = {}
+        self._fx: dict[str, dict[date, Decimal]] = {}
 
     def _figi(self, isins: Sequence[str]) -> list[list[dict[str, str]]] | None:
         """OpenFIGI's listings for each ISIN (in order); None if the lookup failed."""
@@ -67,6 +71,8 @@ class YahooMarket:
     def _tickers(self, isin: str) -> tuple[str, ...] | None:
         """German listing (EUR) and US listing (USD), whichever exist; None if the lookup
         failed (network or rate limit), so callers don't cache a false "no data"."""
+        if isin in FIXED_TICKERS:
+            return FIXED_TICKERS[isin]
         if isin in self._ticker_cache:
             return self._ticker_cache[isin]
         found = self._figi([isin])
@@ -107,7 +113,7 @@ class YahooMarket:
                 continue
             if currency == "EUR":
                 return cap
-            fx = self._usd_per_eur()
+            fx = self._per_eur("USD")
             if currency == "USD" and fx:
                 return cap / fx[max(fx)]
         return None
@@ -117,16 +123,16 @@ class YahooMarket:
                       self._sector_cache, self._fundamentals_cache):
             cache.pop(isin, None)
 
-    def _usd_per_eur(self) -> dict[date, Decimal]:
-        if not self._fx:
+    def _per_eur(self, currency: str) -> dict[date, Decimal]:
+        if currency not in self._fx:
             try:
-                text = requests.get(ECB_USD, timeout=30).text
+                text = requests.get(ECB_RATES[currency], timeout=30).text
             except requests.RequestException as error:
                 log.warning("ECB rates unavailable: %s", error)
                 return {}
-            self._fx = {date.fromisoformat(r["TIME_PERIOD"]): Decimal(r["OBS_VALUE"])
-                        for r in csv.DictReader(io.StringIO(text)) if r.get("OBS_VALUE")}
-        return self._fx
+            self._fx[currency] = {date.fromisoformat(r["TIME_PERIOD"]): Decimal(r["OBS_VALUE"])
+                                  for r in csv.DictReader(io.StringIO(text)) if r.get("OBS_VALUE")}
+        return self._fx[currency]
 
     def _history(self, isin: str) -> dict[date, Decimal]:
         """The listing with the longest history, in EUR. Yahoo's German (.DE) series are
@@ -149,8 +155,9 @@ class YahooMarket:
                 continue
             closes = {ts.date(): Decimal(str(round(float(c), 4)))
                       for ts, c in frame["Close"].dropna().items()}
-            if not ticker.endswith(".DE"):
-                fx = self._usd_per_eur()
+            currency = _currency(ticker)
+            if currency != "EUR":
+                fx = self._per_eur(currency)
                 closes = {d: p / rate for d, p in closes.items()
                           if (rate := close_on_or_before(fx, d)) is not None}
             best = closes
@@ -240,8 +247,15 @@ class YahooMarket:
         return _google_news(company.name) if company else []
 
     def earnings_release(self, isin: str, since: datetime) -> Release | None:
-        us = tuple(t for t in self._tickers(isin) or () if not t.endswith(".DE"))
+        us = tuple(t for t in self._tickers(isin) or () if _currency(t) == "USD")
         return self.edgar.earnings_release(us, since) if self.edgar and us else None
+
+
+def _currency(ticker: str) -> str:
+    """The currency of a Yahoo price, from the exchange suffix (US listings have none)."""
+    if ticker.endswith((".DE", ".F")):
+        return "EUR"
+    return "CAD" if ticker.endswith(".TO") else "USD"
 
 
 def _listing_tickers(data: list[dict[str, str]]) -> tuple[str, ...]:
