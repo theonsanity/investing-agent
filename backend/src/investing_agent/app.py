@@ -72,6 +72,7 @@ class AlertStep(BaseModel):
     step: Decimal = Field(gt=0, le=100)  # % from the buy price per alert
 
 
+WATCH_LEAD = timedelta(hours=1)  # the watcher starts checking this long before a report's slot
 RELEASE_LEAD = timedelta(hours=12)  # a press release this long before the slot still counts
 RELEASE_CHARS = 40_000  # of the press release go to the analyst
 
@@ -93,13 +94,13 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
                analyst: Analyst | None = None,
-               switch_watcher: Callable[[bool], None] | None = None,
+               switch_watcher: Callable[[datetime | None], None] | None = None,
                venues: universe.Venues | None = None,
                costs: review.RunningCosts | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to start the market data refresh in the background.
-    `switch_watcher` turns the earnings watcher's schedule on or off, so it only runs (and
-    wakes the database) on days with a report. `venues` lists what is tradable, for the
+    `switch_watcher` turns the earnings watcher's schedule off (None) or on from a UTC moment:
+    ticks before it return without waking the database, so it runs only around a report. `venues` lists what is tradable, for the
     screener's universe."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
@@ -466,6 +467,13 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                     (now if day == today else next_).append(due)
         return now, next_
 
+    def watch_from(pending: list[earnings.Due]) -> datetime | None:
+        """When the watcher should start checking (UTC): shortly before the earliest pending
+        report. Each check wakes the database, which then stays up ten minutes, so ticks hours
+        ahead of an after-close report would keep it awake all afternoon."""
+        first = min((d.event.when for d in pending), default=None)
+        return None if first is None else first - WATCH_LEAD
+
     @app.post("/jobs/earnings-watch")
     def earnings_watch() -> dict[str, Any]:
         """Every few minutes in the US reporting windows, on report days only: one email per
@@ -478,6 +486,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         events_by_tax = scalable.tax_transactions(rows)
         allowance = load_settings().sparerpauschbetrag
         sent = []
+        covered: list[earnings.Due] = []
         for d in due:
             event = next((e for e in market.earnings_events(d.isin) if e.when == d.event.when),
                          d.event)
@@ -525,8 +534,9 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             with engine.begin() as db:
                 db.execute(insert(reported).values(isin=d.isin, on=d.day).on_conflict_do_nothing())
             sent.append(d.name)
-        if sent and switch_watcher and len(sent) == len(due) and not upcoming:
-            switch_watcher(False)  # all of today's reports are covered, none due tomorrow
+            covered.append(d)
+        if switch_watcher:  # from the next uncovered report, or off once all are covered
+            switch_watcher(watch_from([d for d in due if d not in covered] + upcoming))
         return {"sent": sent}
 
     @app.post("/jobs/earnings-preview")
@@ -535,7 +545,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         switches the earnings watcher on for tomorrow's reports and today's late ones."""
         today = clock().date()
         if switch_watcher:
-            switch_watcher(any(reporting(today)))
+            now, next_ = reporting(today)
+            switch_watcher(watch_from(now + next_))
         window = set(earnings.next_trading_days(today))
         rows = load_rows()
         names = scalable.readable_names(rows)

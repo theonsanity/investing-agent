@@ -26,6 +26,12 @@ def next_trading_days(today: date, count: int = AHEAD) -> list[date]:
     return days
 
 
+def too_early(start: str | None, now: datetime) -> bool:
+    """A watcher tick before the moment its checks begin (naive UTC, ISO format, from the
+    schedule's input): nothing to check yet, so the database is left asleep."""
+    return start is not None and now < datetime.fromisoformat(start)
+
+
 def local(event: EarningsEvent) -> datetime:
     return event.when.replace(tzinfo=UTC).astimezone(BERLIN)
 
