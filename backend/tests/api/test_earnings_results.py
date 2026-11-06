@@ -8,6 +8,7 @@ from decimal import Decimal as D
 
 from fastapi.testclient import TestClient
 
+from investing_agent.earnings import too_early
 from investing_agent.market import EarningsEvent, Release
 
 from .conftest import FakeAnalyst, FakeClock, FakeMarket, Outbox, scalable_csv, upload
@@ -75,7 +76,7 @@ def test_reports_from_other_days_are_not_watched(
 
 
 def test_the_watcher_runs_only_when_a_report_is_due(
-        client: TestClient, market: FakeMarket, clock: FakeClock, watcher: list[bool]) -> None:
+        client: TestClient, market: FakeMarket, clock: FakeClock, watcher: list[datetime | None]) -> None:
     holding_apple(client, market)
 
     clock.now = datetime(2025, 6, 2, 22, 30)  # Monday: next report Wednesday
@@ -89,13 +90,40 @@ def test_the_watcher_runs_only_when_a_report_is_due(
     clock.now = datetime(2025, 6, 5, 22, 30)  # Thursday: nothing due any more
     client.post("/jobs/earnings-preview")
 
-    # On Wednesday the watcher switched itself off once the report was covered.
-    assert watcher == [False, True, True, False, False]
+    # On from an hour before Wednesday's slot; off once the report was covered.
+    start = datetime(2025, 6, 4, 19, 5)
+    assert watcher == [None, start, start, None, None]
 
 
 def test_a_report_day_after_today_is_not_enough_to_switch_on_too_early(
-        client: TestClient, market: FakeMarket, clock: FakeClock, watcher: list[bool]) -> None:
+        client: TestClient, market: FakeMarket, clock: FakeClock, watcher: list[datetime | None]) -> None:
     holding_apple(client, market)
     clock.now = datetime(2025, 5, 30, 22, 30)  # Friday: next trading day Monday, report Wed
     client.post("/jobs/earnings-preview")
-    assert watcher == [False]
+    assert watcher == [None]
+
+
+def test_after_the_morning_report_the_watcher_waits_for_the_evening_one(
+        client: TestClient, market: FakeMarket, clock: FakeClock,
+        watcher: list[datetime | None]) -> None:
+    # Each check wakes the database, so no checks in the hours between the two reports.
+    msft = "US5949181045"
+    market.set_closes(APPLE, {"2025-06-04": "120"})
+    market.set_closes(msft, {"2025-06-04": "400"})
+    market.events[APPLE] = [EarningsEvent(REPORT, D("1.80"), None)]
+    market.events[msft] = [EarningsEvent(datetime(2025, 6, 4, 11, 30), D("3.00"), D("3.10"))]
+    upload(client, scalable_csv(
+        f'2025-01-10;10:00:00;Executed;"R1";"Apple";Security;Buy;{APPLE};10;100,00;'
+        '-1.000,00;0,00;0,00;EUR',
+        f'2025-01-10;10:00:00;Executed;"R2";"Microsoft";Security;Buy;{msft};1;300,00;'
+        '-300,00;0,00;0,00;EUR'))
+
+    assert watch(client, clock, datetime(2025, 6, 4, 13, 40)) == ["Microsoft"]
+    assert watcher[-1] == datetime(2025, 6, 4, 19, 5)  # an hour before Apple's slot
+
+
+def test_ticks_before_the_start_leave_the_database_asleep() -> None:
+    start = "2025-06-04T19:05:00"
+    assert too_early(start, datetime(2025, 6, 4, 19, 0))
+    assert not too_early(start, datetime(2025, 6, 4, 19, 5))
+    assert not too_early(None, datetime(2025, 6, 4, 12, 0))  # no start: check every tick

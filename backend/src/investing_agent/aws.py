@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
 from mangum import Mangum
 
+from investing_agent import earnings
 from investing_agent.analyst import BedrockAnalyst
 from investing_agent.app import create_app
 from investing_agent.costs import CostExplorer
@@ -31,9 +33,11 @@ def _refresh_in_background() -> None:
             {"jobs": ["refresh-market", "refresh-fundamentals"]}))
 
 
-def _switch_watcher(on: bool) -> None:
-    """Enable or disable the earnings watcher's schedule. UpdateSchedule replaces the whole
-    definition, so the current one is read and sent back with only the state changed."""
+def _switch_watcher(start: datetime | None) -> None:
+    """Disable the earnings watcher's schedule (None), or enable it with the UTC moment its
+    checks begin in its input. UpdateSchedule replaces the whole definition, so the current
+    one is read and sent back with only the state and input changed."""
+    import json
     import os
 
     import boto3
@@ -42,12 +46,17 @@ def _switch_watcher(on: bool) -> None:
         return
     client = boto3.client("scheduler")
     current = client.get_schedule(Name=name)
-    state = "ENABLED" if on else "DISABLED"
-    if current["State"] == state:
+    state = "DISABLED" if start is None else "ENABLED"
+    payload: dict[str, Any] = {"jobs": ["earnings-watch"]}
+    if start is not None:
+        payload["from"] = start.isoformat()
+    target = {**current["Target"], "Input": json.dumps(payload)}
+    if current["State"] == state and (start is None or current["Target"].get("Input") == target["Input"]):
         return
     keep = ("GroupName", "ScheduleExpression", "ScheduleExpressionTimezone", "FlexibleTimeWindow",
-            "Target", "Description", "StartDate", "EndDate", "KmsKeyArn", "ActionAfterCompletion")
-    client.update_schedule(Name=name, State=state, **{k: current[k] for k in keep if k in current})
+            "Description", "StartDate", "EndDate", "KmsKeyArn", "ActionAfterCompletion")
+    client.update_schedule(Name=name, State=state, Target=target,
+                           **{k: current[k] for k in keep if k in current})
 
 
 app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,
@@ -88,6 +97,8 @@ def api(event: dict[str, Any], context: object) -> dict[str, Any]:
 
 def jobs(event: dict[str, Any], _context: object) -> dict[str, Any]:
     """Scheduler entry point: {"jobs": ["refresh-market", "price-alerts"]} runs them in order."""
+    if earnings.too_early(event.get("from"), datetime.now(UTC).replace(tzinfo=None)):
+        return {"waiting until": event["from"]}
     _wake(patience=120)
     results: dict[str, Any] = {}
     for name in event.get("jobs", []):

@@ -177,8 +177,8 @@ def venues() -> FakeVenues:
 
 
 @pytest.fixture
-def watcher() -> list[bool]:
-    """Each time the app switches the earnings watcher on (True) or off (False)."""
+def watcher() -> list[datetime | None]:
+    """Each time the app switches the earnings watcher off (None) or on from a UTC moment."""
     return []
 
 
@@ -199,7 +199,7 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           analyst: FakeAnalyst, watcher: list[bool], venues: FakeVenues,
+           analyst: FakeAnalyst, watcher: list[datetime | None], venues: FakeVenues,
            costs: FakeCosts) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
