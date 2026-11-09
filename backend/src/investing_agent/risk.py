@@ -1,121 +1,12 @@
-"""Risk view: position weights and limit warnings. Warnings never block anything."""
+"""Portfolio drawdown: how far below its performance peak the portfolio is (rule R12)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
-from investing_agent.market import MarketData, close_on_or_before
-from investing_agent.scalable import (POSITION_TYPES, BrokerRow, holdings,
-                                      without_round_trip_transfers)
-from investing_agent.tax import AssetClass
-
-
-RECENT = timedelta(days=7)  # a price older than this counts as missing
-
-
-@dataclass(frozen=True)
-class Limits:
-    position: Decimal = Decimal(10)  # % of portfolio, single stocks only
-    sector: Decimal = Decimal(35)  # % of portfolio
-    thesis_check: Decimal = Decimal(20)  # % below a stock's peak since purchase
-    drawdown_warning: Decimal = Decimal(15)  # % below the portfolio's peak
-    drawdown_limit: Decimal = Decimal(25)  # % below the peak: switch to defensive suggestions
-
-
-ETF_SECTOR = "Diversified (ETFs)"
-UNKNOWN_SECTOR = "Unknown"
-
-
-@dataclass(frozen=True)
-class Position:
-    isin: str
-    name: str
-    quantity: Decimal
-    asset: AssetClass
-    value: Decimal | None  # EUR; None when no recent price
-    weight: Decimal | None  # % of priced portfolio value
-    sector: str
-
-
-@dataclass(frozen=True)
-class Warning:
-    kind: str
-    subject: str
-    value: Decimal
-    limit: Decimal
-
-
-@dataclass(frozen=True)
-class RiskView:
-    total_value: Decimal
-    positions: list[Position]
-    sectors: list[tuple[str, Decimal]]  # (sector, % of portfolio), largest first
-    drawdown: Decimal | None  # % below the portfolio's performance peak (≤ 0)
-    defensive: bool  # drawdown at or past the limit
-    warnings: list[Warning]
-
-
-def assess(rows: list[BrokerRow], market: MarketData, limits: Limits, as_of: date) -> RiskView:
-    held = holdings(rows, as_of)
-    priced = []
-    for h in held:
-        close = close_on_or_before(market.daily_closes(h.isin, as_of - RECENT, as_of), as_of)
-        priced.append((h, None if close is None else h.quantity * close))
-    total = sum((v for _, v in priced if v is not None), Decimal(0))
-    positions = sorted(
-        (Position(h.isin, h.name, h.quantity, h.asset, v,
-                  None if v is None or not total else v / total * 100,
-                  ETF_SECTOR if h.asset is not AssetClass.STOCK
-                  else market.sector(h.isin) or UNKNOWN_SECTOR) for h, v in priced),
-        key=lambda p: p.value or Decimal(0), reverse=True)
-    warnings = [Warning("position_limit", p.name, p.weight, limits.position)
-                for p in positions
-                if p.asset is AssetClass.STOCK and p.weight is not None
-                and p.weight > limits.position]
-
-    sector_weight: dict[str, Decimal] = {}
-    for p in positions:
-        if p.weight is not None:
-            sector_weight[p.sector] = sector_weight.get(p.sector, Decimal(0)) + p.weight
-    sectors = sorted(sector_weight.items(), key=lambda item: item[1], reverse=True)
-    warnings += [Warning("sector_limit", sector, weight, limits.sector)
-                 for sector, weight in sectors
-                 if sector not in (ETF_SECTOR, UNKNOWN_SECTOR) and weight > limits.sector]
-
-    for h in held:
-        if h.asset is not AssetClass.STOCK:
-            continue
-        held_since = _held_since(rows, h.isin, as_of)
-        closes = market.daily_closes(h.isin, held_since, as_of)
-        now = close_on_or_before(closes, as_of, RECENT)
-        if now is None or not closes:
-            continue
-        fall = (now / max(closes.values()) - 1) * 100
-        if fall <= -limits.thesis_check:
-            warnings.append(Warning("thesis_check", h.name, fall, -limits.thesis_check))
-
-    drawdown = _drawdown(rows, market, as_of)
-    defensive = False
-    if drawdown is not None and drawdown <= -limits.drawdown_limit:
-        defensive = True
-        warnings.append(Warning("drawdown_limit", "Portfolio", drawdown, -limits.drawdown_limit))
-    elif drawdown is not None and drawdown <= -limits.drawdown_warning:
-        warnings.append(Warning("drawdown_warning", "Portfolio", drawdown,
-                                -limits.drawdown_warning))
-    return RiskView(total, positions, sectors, drawdown, defensive, warnings)
-
-
-def _held_since(rows: list[BrokerRow], isin: str, as_of: date) -> date:
-    """Start of the current holding period: the last time the position opened from zero."""
-    quantity, since = Decimal(0), as_of
-    for row in without_round_trip_transfers(rows):
-        if row.isin == isin and row.type in POSITION_TYPES and row.on <= as_of:
-            if quantity <= 0 < quantity + row.share_change:
-                since = row.on
-            quantity += row.share_change
-    return since
+from investing_agent.market import MarketData
+from investing_agent.scalable import POSITION_TYPES, BrokerRow, without_round_trip_transfers
 
 
 def split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]:
@@ -143,7 +34,7 @@ def split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]
     return ratios
 
 
-def _drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal | None:
+def drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal | None:
     """Current % below the peak of a time-weighted performance index, so deposits and
     new buys don't count as gains.
 

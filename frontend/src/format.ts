@@ -30,24 +30,3 @@ export const shortDateTime = (iso: string) =>
 
 export const daysAgo = (iso: string) =>
   Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000)
-
-export const TRIGGERS: Record<string, string> = {
-  before_earnings: 'Just before earnings',
-  after_earnings: 'Just after earnings',
-  bought_after_drop: 'After a −10% drop',
-  sold_after_rise: 'After a +10% rise',
-  other: 'Other reasons',
-}
-
-/** ETF share of the priced portfolio, from position values (same basis as the plan),
- *  optionally after adding `toEtf` to ETFs and `newCash` to the total. */
-export const etfShare = (positions: { asset: string; value: string | null }[], toEtf = 0, newCash = toEtf) => {
-  const priced = positions.filter((p) => p.value != null)
-  const total = priced.reduce((sum, p) => sum + Number(p.value), 0) + newCash
-  const etf = priced.filter((p) => p.asset !== 'stock').reduce((sum, p) => sum + Number(p.value), 0)
-  return total ? ((etf + toEtf) / total) * 100 : 0
-}
-
-export const AXIS_LABELS = {
-  value: 'Value', growth: 'Growth', past: 'Past performance', health: 'Health', dividends: 'Dividends',
-} as const

@@ -1,0 +1,34 @@
+# Thresholds for the 12 portfolio rules. Every number the rules use lives here, not in code.
+# Percentages are whole numbers (8 = 8%). Change a value, then redeploy.
+
+single_name: { warn_pct: 8, breach_pct: 10, trim_to_pct: 8 }          # R2
+min_position_eur: 500                                                  # R3
+min_position_grace_days: 90                                            # R3
+max_stocks: 40                                                         # R4
+volatility_multipliers:                                                # R1, by SWS weekly volatility
+  - { max_weekly_vol: 5, mult: 1.0 }
+  - { max_weekly_vol: 8, mult: 0.75 }
+  - { max_weekly_vol: 999, mult: 0.5 }
+vol_tolerance_pct: 25                                                  # R1
+theme_cap: { warn_pct: 30, breach_pct: 35 }                            # R5
+subtheme_cap: { warn_pct: 12, breach_pct: 15 }                         # R6
+country_cap: { warn_pct: 10, breach_pct: 12, exclude: [US] }           # R7
+thesis_review: { review_pct: -25, exit_pct: -40, spec_exit_pct: -50, review_days: 7, note_max_age_days: 30 }  # R8
+cooloff_days: 30                                                       # R10
+tranche_fraction: 0.3333                                               # R11
+drawdown_brake: { trigger_pct: -15, release_pct: -5, allowed_buckets: [ETF, DeepValue] }  # R12
+bucket_drift_pp: 3
+sws_stale_days: 45
+gap_zone: { prime_like_discount: 30, below: CoreHold, above: DeepValue }
+# Bucket classifier (spec §3): discount and growth in %, first match wins.
+bucket_rules: { prime_discount: 30, growth_over: 20, deep_value_discount: 20, deep_value_growth_under: 15, speculative_max_health: 2 }
+history_days: 90  # R9 / R10 report past trades from this many days back
+
+# Target share of the portfolio and position size per bucket (EUR).
+buckets:
+  Prime:            { target_pct: 33, min_eur: 2000, max_eur: 3000 }
+  DeepValue:        { target_pct: 12, min_eur: 1000, max_eur: 1500 }
+  GrowthCompounder: { target_pct: 22, min_eur: 800,  max_eur: 1200 }
+  CoreHold:         { target_pct: 12, min_eur: 600,  max_eur: 900 }
+  Speculative:      { target_pct: 5,  min_eur: 300,  max_eur: 500 }
+  ETF:              { target_pct: 16 }

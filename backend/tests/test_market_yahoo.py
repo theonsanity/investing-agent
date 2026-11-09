@@ -4,10 +4,9 @@ from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 
-import pandas as pd
+import pandas as pd  # type: ignore[import-untyped]
 import pytest
 
-from investing_agent import market_yahoo
 from investing_agent.market_yahoo import YahooMarket
 
 
@@ -21,7 +20,7 @@ class Ticker:
 
 
 def test_a_day_without_a_close_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(market_yahoo.yf, "Ticker", Ticker)
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", Ticker)
     market = YahooMarket()
     market.remember("X", ("X.DE",))
     assert market.daily_closes("X", date(2026, 10, 1), date(2026, 10, 31)) == {
@@ -58,8 +57,8 @@ class Rates:
 def rates(monkeypatch: pytest.MonkeyPatch) -> Rates:
     found = Rates()
     ListedTicker.asked = []
-    monkeypatch.setattr(market_yahoo.yf, "Ticker", ListedTicker)
-    monkeypatch.setattr(market_yahoo.requests, "get", found)
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", ListedTicker)
+    monkeypatch.setattr("investing_agent.market_yahoo.requests.get", found)
     return found
 
 
@@ -112,7 +111,7 @@ def newest(market: YahooMarket, isin: str) -> tuple[date, Decimal]:
 
 def test_a_us_company_uses_its_us_listing_when_the_history_is_nearly_as_long(
         rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", TwoListings)
     market = YahooMarket()
     market.remember("US0000000001", ("X.DE", "X"))
     assert newest(market, "US0000000001") == (date(2026, 11, 4), Decimal("11.7") / Decimal("1.17"))
@@ -121,7 +120,7 @@ def test_a_us_company_uses_its_us_listing_when_the_history_is_nearly_as_long(
 def test_a_short_us_history_does_not_replace_a_long_german_one(
         rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TwoListings, "us_days", 30)
-    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", TwoListings)
     market = YahooMarket()
     market.remember("US0000000001", ("X.DE", "X"))
     assert newest(market, "US0000000001") == (date(2026, 11, 3), Decimal("10.0"))
@@ -129,7 +128,34 @@ def test_a_short_us_history_does_not_replace_a_long_german_one(
 
 def test_a_european_fund_keeps_its_german_listing_over_a_thin_us_line(
         rates: Rates, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(market_yahoo.yf, "Ticker", TwoListings)
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", TwoListings)
     market = YahooMarket()
     market.remember("IE0000000001", ("X.DE", "X"))
     assert newest(market, "IE0000000001") == (date(2026, 11, 3), Decimal("10.0"))
+
+
+class QuotedTicker:
+    asked: list[str] = []
+    quotes = {"AAPL": (230.0, "USD"), "NNND.DE": (60.0, "EUR"), "NVDA.TO": (159.0, "CAD")}
+
+    def __init__(self, symbol: str) -> None:
+        self.asked.append(symbol)
+        price, currency = self.quotes[symbol]
+        self.fast_info = {"lastPrice": price, "currency": currency}
+
+
+def test_live_prices_use_the_right_listing_in_euros(
+        monkeypatch: pytest.MonkeyPatch, rates: Rates) -> None:
+    QuotedTicker.asked = []
+    monkeypatch.setattr("investing_agent.market_yahoo.yf.Ticker", QuotedTicker)
+    market = YahooMarket()
+    market.remember("US0378331005", ("APC.DE", "AAPL"))  # a US company: its US line
+    market.remember("KYG875721634", ("NNND.DE",))  # Tencent: Xetra
+    market.remember("XX0000000000", ())  # nothing to quote
+
+    prices = market.live_prices(["US0378331005", "KYG875721634", NVIDIA_CDR, "XX0000000000"])
+
+    assert QuotedTicker.asked == ["AAPL", "NNND.DE", "NVDA.TO"]
+    assert prices == {"US0378331005": Decimal("230.0") / Decimal("1.17"),
+                      "KYG875721634": Decimal("60.0"),
+                      NVIDIA_CDR: Decimal("159.0") / Decimal("1.59")}

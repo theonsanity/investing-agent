@@ -116,6 +116,10 @@ class MarketData(Protocol):
         """Market capitalisation in EUR."""
         ...
 
+    def live_prices(self, isins: Sequence[str]) -> dict[str, Decimal]:
+        """Latest traded price in EUR per ISIN, during market hours; missing ones left out."""
+        ...
+
     def forget(self, isin: str) -> None:
         """Drop what is cached for this ISIN (the universe passes thousands through)."""
         ...
