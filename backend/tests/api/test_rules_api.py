@@ -180,3 +180,18 @@ def test_the_rules_list_explains_each_rule_with_its_findings(portfolio: TestClie
         "BREACH", 1, 1)
     assert "Over 10%: trim back to 8%" in rules["R2"]["explanation"]
     assert rules["R9"]["status"] == "OK"
+
+
+def test_a_stock_without_sws_numbers_gets_an_estimated_bucket(
+        portfolio: TestClient, market: FakeMarket) -> None:
+    from investing_agent.market import Fundamentals
+    market.companies[MICRON] = Fundamentals(
+        "Micron", "Technology", [2025], {"net_income": [Decimal(8)]}, price=Decimal(110),
+        target_price=Decimal(150), eps_growth_next=Decimal("0.45"))
+    portfolio.post("/jobs/refresh-fundamentals")  # company data is stored, refreshed weekly
+
+    mu = next(p for p in portfolio.get("/review").json()["positions"] if p["ticker"] == "MU")
+
+    # 26.7% below the analysts' target with 45% growth: Growth Compounder (Prime needs 30%).
+    assert (mu["bucket"], mu["bucket_source"], mu["sws_pulled_on"]) == (
+        "GrowthCompounder", "Yahoo", None)

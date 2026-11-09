@@ -191,8 +191,8 @@ def _r1(c: _Context) -> list[Finding]:
                 f"{pct(vol)} weekly volatility ({eur(largest * mult)} + "
                 f"{c.limits.vol_tolerance_pct:.0f}%): no new money",
                 value, allowed, "EUR"))
-    return (found + c.missing("R1", "SWS numbers", no_sws)
-            + c.missing("R1", "SWS weekly volatility", no_vol))
+    return (found + c.missing("R1", "SWS numbers (or a Yahoo estimate)", no_sws)
+            + c.missing("R1", "Weekly volatility", no_vol))
 
 
 def _r2(c: _Context) -> list[Finding]:

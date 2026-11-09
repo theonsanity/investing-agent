@@ -15,9 +15,9 @@ from typing import Literal
 import sqlalchemy as sa
 from pydantic import TypeAdapter
 
-from investing_agent import risk, scalable, tax
+from investing_agent import risk, scalable, scores, tax
 from investing_agent.inputs import Profile
-from investing_agent.market import MarketData, close_on_or_before
+from investing_agent.market import Fundamentals, MarketData, close_on_or_before
 from investing_agent.store import (lookthrough, position_tickers, profiles, ratings, rule_state,
                                    sws_values)
 
@@ -34,6 +34,40 @@ class Sws:
     health_score: int | None = None
     future_score: int | None = None
     profitable: bool | None = None
+    source: Literal["SWS", "Yahoo"] = "SWS"  # entered by hand, or estimated from Yahoo
+
+
+def weekly_vol(closes: Mapping[date, Decimal]) -> Decimal | None:
+    """Standard deviation of week-on-week returns over the closes given, in %: the measure
+    SWS calls weekly volatility. Each week is its last close."""
+    weekly: dict[tuple[int, int], Decimal] = {}
+    for day in sorted(closes):
+        weekly[day.isocalendar()[:2]] = closes[day]
+    prices = list(weekly.values())
+    returns = [b / a - 1 for a, b in zip(prices, prices[1:]) if a]
+    if len(returns) < 20:
+        return None
+    mean = sum(returns, Decimal(0)) / len(returns)
+    variance = sum(((r - mean) ** 2 for r in returns), Decimal(0)) / (len(returns) - 1)
+    return variance.sqrt() * 100
+
+
+def estimate(company: Fundamentals | None, closes: Mapping[date, Decimal],
+             as_of: date) -> Sws | None:
+    """Bucket inputs from Yahoo, for stocks without SWS numbers: the discount to the analysts'
+    mean target price (SWS uses its own DCF fair value), next year's forecast earnings growth
+    (revenue growth when there is none), the health category of the score, and the latest
+    net income. None without a target price or a growth forecast."""
+    if company is None or not company.price or not company.target_price:
+        return None
+    growth = company.eps_growth_next if company.eps_growth_next is not None \
+        else company.revenue_growth_next
+    if growth is None:
+        return None
+    net_income = [v for v in company.series("net_income") if v is not None]
+    return Sws(as_of, (company.target_price - company.price) / company.target_price * 100,
+               growth * 100, weekly_vol(closes), scores.score(company).axis("health"),
+               None, net_income[-1] > 0 if net_income else None, "Yahoo")
 
 
 @dataclass(frozen=True)
@@ -180,6 +214,27 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         positions.append(Position(
             name, held[0][0].name, held[0][0].asset is tax.AssetClass.EQUITY_ETF,
             tuple(Line(h.isin, h.quantity, close) for h, close in held), cost))
+
+    # Stocks without SWS numbers get Yahoo estimates; SWS numbers without a weekly
+    # volatility get it from a year of closes (spec R1).
+    for p in positions:
+        if p.etf:
+            continue
+        # The listing with the most shares first; NVIDIA's CDR has no analyst data, its share does.
+        lines = sorted(p.lines, key=lambda x: x.shares, reverse=True)
+        closes = {line.isin: market.daily_closes(line.isin, as_of - timedelta(days=365), as_of)
+                  for line in lines}
+        entered = latest.get(p.ticker)
+        if entered is None:
+            for line in lines:
+                found = estimate(market.fundamentals(line.isin), closes[line.isin], as_of)
+                if found is not None:
+                    latest[p.ticker] = found
+                    break
+        elif entered.weekly_vol_pct is None:
+            vol = next((v for line in lines if (v := weekly_vol(closes[line.isin])) is not None),
+                       None)
+            latest[p.ticker] = replace(entered, weekly_vol_pct=vol)
 
     earnings = {p.ticker: tuple(sorted({d for line in p.lines
                                         for d in market.earnings_dates(line.isin)}))

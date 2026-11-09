@@ -66,15 +66,15 @@ def test_sws_fractions_become_percentages(given: str, expected: str) -> None:
 
 def test_seeding_maps_holdings_to_tickers_and_adds_the_theme_map(
         client: TestClient, market: FakeMarket) -> None:
-    portfolio(client)
+    portfolio(client)  # a US ticker outside the seed's map needs a theme entered
     market.listings = {MICRON: Listing("Micron", True, ("MTE.DE", "MU")),
-                       MICROSOFT: Listing("Microsoft", True, ("MSF.DE", "MSFT"))}
+                       MICROSOFT: Listing("Microsoft", True, ("MSF.DE", "MSFTQ"))}
 
     result = client.post("/inputs/seed").json()
 
     assert result["matched"] == {NVIDIA: "NVDA", NVIDIA_CDR: "NVDA", MICRON: "MU",
-                                 MICROSOFT: "MSFT", SEMIS_ETF: "SEMI-ETF"}
-    assert result["needs_profile"] == [{"isin": MICROSOFT, "name": "Microsoft", "ticker": "MSFT"}]
+                                 MICROSOFT: "MSFTQ", SEMIS_ETF: "SEMI-ETF"}
+    assert result["needs_profile"] == [{"isin": MICROSOFT, "name": "Microsoft", "ticker": "MSFTQ"}]
     assert result["unmatched"] == [{"isin": MYSTERY, "name": "Mystery Holdings"}]
     # Seed ISINs and ETFs need no lookup.
     assert sorted(market.described) == sorted([MICRON, MICROSOFT, MYSTERY])

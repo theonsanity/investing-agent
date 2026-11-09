@@ -19,7 +19,7 @@ export type ReviewPosition = {
   ticker: string; name: string; isins: string[]; etf: boolean; value: string | null; weight: string | null
   cost: string | null; return_pct: string | null; bucket: Bucket | null; scalable_tag: Bucket | null
   theme: string | null; sub: string | null; country: string | null; status: Status
-  sws_pulled_on: string | null; stale: boolean
+  bucket_source: 'SWS' | 'Yahoo' | null; sws_pulled_on: string | null; stale: boolean
 }
 export type Share = { name: string; pct: string }
 export type Review = {

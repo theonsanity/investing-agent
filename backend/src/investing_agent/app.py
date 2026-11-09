@@ -218,7 +218,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                 "theme": profile.theme if profile else None, "sub": profile.sub if profile else None,
                 "country": profile.country if profile else None,
                 "status": review.status_of(p.ticker),
-                "sws_pulled_on": sws.pulled_on.isoformat() if sws else None,
+                "bucket_source": sws.source if sws and bucket not in (None, "ETF") else None,
+                "sws_pulled_on": sws.pulled_on.isoformat() if sws and sws.source == "SWS" else None,
                 "stale": p.ticker in review.stale_sws,
             })
         ranked = sorted(review.findings, key=lambda f: (-SEVERITY[f.status], f.rule, f.subject))

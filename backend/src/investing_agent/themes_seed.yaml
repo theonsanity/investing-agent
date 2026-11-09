@@ -38,6 +38,30 @@ stocks:
   MNSO:      { theme: china_consumer, sub: retail, country: CN }
   NVO:       { theme: healthcare, sub: pharma,   country: DK, isins: [DK0062498333] }  # Novo Nordisk B
   RHM:       { theme: defense,    sub: defense,  country: DE, isins: [DE0007030009] }
+  # Holdings beyond the spec's map (added 2026-11-09). Hyperscalers share ai_cloud with
+  # Oracle; quantum and crypto are themes of their own.
+  NBIS:      { theme: ai_infra,   sub: gpu_cloud,    country: NL }  # Nebius
+  COHR:      { theme: ai_infra,   sub: optical,      country: US }  # Coherent
+  SMCI:      { theme: ai_infra,   sub: servers,      country: US }  # Super Micro
+  TTMI:      { theme: ai_infra,   sub: pcb,          country: US }  # TTM Technologies
+  GOOGL:     { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Alphabet
+  AMZN:      { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Amazon
+  MSFT:      { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Microsoft
+  PLTR:      { theme: software,   sub: ai_software,  country: US }  # Palantir
+  CRM:       { theme: software,   sub: saas,         country: US }  # Salesforce
+  DDOG:      { theme: software,   sub: saas,         country: US }  # Datadog
+  APP:       { theme: software,   sub: adtech,       country: US }  # AppLovin
+  TTD:       { theme: software,   sub: adtech,       country: US }  # The Trade Desk
+  BSKZF:     { theme: software,   sub: video_commerce, country: SE }  # Bambuser
+  RDDT:      { theme: internet,   sub: social,       country: US }  # Reddit
+  SE:        { theme: internet,   sub: ecommerce,    country: SG }  # Sea Ltd
+  UBER:      { theme: internet,   sub: mobility,     country: US }  # Uber
+  QBTS:      { theme: quantum,    sub: quantum,      country: US }  # D-Wave
+  RGTI:      { theme: quantum,    sub: quantum,      country: US }  # Rigetti
+  MSTR:      { theme: crypto,     sub: bitcoin_treasury, country: US }  # Strategy
+  LLY:       { theme: healthcare, sub: pharma,       country: US }  # Eli Lilly
+  LULU:      { theme: consumer,   sub: apparel,      country: US }  # Lululemon
+  MVIS:      { theme: autotech,   sub: lidar,        country: US }  # MicroVision
 
 # ETFs: matched when every word of `match` is in the holding's name (as Scalable writes it). Look-through weights are estimates of the
 # share of each ETF that counts toward a theme (R5); edit them on the Inputs screen.

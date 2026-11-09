@@ -36,7 +36,7 @@ function Table({ data }: { data: Review }) {
               <button onClick={() => setSort({ by: c.id, desc: sort.by === c.id ? !sort.desc : c.numeric })}>{c.label}</button>
             </th>
           ))}
-          <th>SWS from</th>
+          <th>SWS entered</th>
         </tr>
       </thead>
       <tbody>
@@ -48,7 +48,10 @@ function Table({ data }: { data: Review }) {
               {p.isins.length > 1 ? <span className="isin">{p.isins.length} listings</span> : null}
             </td>
             <td>
-              {p.bucket ? BUCKET_LABELS[p.bucket] : <span className="muted">no SWS data</span>}
+              {p.bucket ? BUCKET_LABELS[p.bucket] : <span className="muted">no data</span>}
+              {p.bucket_source === 'Yahoo'
+                ? <span className="isin" title="Estimated from Yahoo: analysts' target price and forecast growth. Enter SWS numbers on Inputs to replace it.">est.</span>
+                : null}
               {p.scalable_tag && p.bucket && p.scalable_tag !== p.bucket
                 ? <> <span className="tag" title={`Tagged ${p.scalable_tag} in Scalable`}>Re-tag</span></> : null}
             </td>
@@ -78,7 +81,8 @@ export default function Holdings() {
           </div>
           <p className="note">
             One row per position: NVIDIA's share and its CDR count as one. "Against cost" compares the value with the
-            average buy price, fees included (rule R8). The bucket comes from the latest SWS numbers.
+            average buy price, fees included (rule R8). The bucket comes from your SWS numbers; "est." marks a bucket
+            estimated from Yahoo (discount to the analysts' target price, forecast earnings growth) until you enter them.
           </p>
           <Table data={data} />
         </section>

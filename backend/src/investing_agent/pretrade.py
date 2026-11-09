@@ -114,8 +114,8 @@ def _trade_rules(book: Book, before: Review, side: Side, ticker: str, size: Deci
     if bucket != "ETF":
         if bucket is None:
             found.append(Finding("R11", "WARN", ticker,
-                                 f"No SWS numbers for {ticker}: its bucket and tranche size "
-                                 f"are unknown"))
+                                 f"No SWS numbers (or Yahoo estimate) for {ticker}: its bucket "
+                                 f"and tranche size are unknown"))
         elif held is None:
             largest = limits.buckets[bucket].max_eur
             if largest is not None and size > largest * limits.tranche_fraction:

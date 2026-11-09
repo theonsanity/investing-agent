@@ -31,7 +31,7 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 | R11 | A new position starts with ⅓ of its target size; the second third after an earnings report; adding below cost needs fresh SWS numbers |
 | R12 | 15% below the peak: new money only into ETFs and Deep Value until back above −5% |
 
-Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml). Each stock gets a bucket (Prime, Deep Value, Growth Compounder, Core Hold, Speculative) from its SWS numbers.
+Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml). Each stock gets a bucket (Prime, Deep Value, Growth Compounder, Core Hold, Speculative) from its SWS numbers. Until you enter them, the app estimates the bucket from Yahoo: the discount to the analysts' mean target price, next year's forecast earnings growth, the health score and net income, marked "est." on Holdings. Weekly volatility comes from a year of prices when SWS doesn't give it.
 
 ## Alerts
 
