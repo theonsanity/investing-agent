@@ -4,10 +4,12 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.inputs import as_percent, load_thresholds, thresholds
 from investing_agent.market import Listing
+from investing_agent.store import position_tickers
 
 from .conftest import FakeClock, FakeMarket, scalable_csv, upload
 
@@ -206,3 +208,40 @@ def test_the_seed_knows_holdings_as_scalable_names_them(isin: str, name: str, ti
     holding = Holding(isin, name, Decimal(1), asset_class(isin, name))
 
     assert match_ticker(holding, load_seed(SEED_FILE.read_text()), None) == (ticker, True)
+
+
+def test_an_isin_saved_as_a_ticker_is_repaired_by_matching(
+        client: TestClient, market: FakeMarket, engine: sa.Engine) -> None:
+    portfolio(client)
+    market.listings = {MICRON: Listing("Micron", True, ("MTE.DE", "MU")),
+                       MICROSOFT: Listing("Microsoft", True, ("MSF.DE", "MSFT"))}
+    client.post("/inputs/seed")
+    client.put(f"/inputs/tickers/{MYSTERY}", json={"ticker": "MYST"})
+    # What the earlier version let through: ISINs typed into the ticker field.
+    with engine.begin() as db:
+        for isin in (NVIDIA, MICROSOFT):
+            db.execute(sa.update(position_tickers).where(position_tickers.c.isin == isin)
+                       .values(ticker=isin))
+
+    result = client.post("/inputs/seed").json()
+
+    assert result["matched"] == {NVIDIA: "NVDA", MICROSOFT: "MSFT"}
+    tickers = {p["isin"]: p["ticker"] for p in client.get("/inputs").json()["positions"]}
+    assert (tickers[NVIDIA], tickers[MICROSOFT], tickers[MYSTERY]) == ("NVDA", "MSFT", "MYST")
+
+
+def test_a_cleared_ticker_is_looked_up_again(client: TestClient, market: FakeMarket) -> None:
+    portfolio(client)
+    market.listings = {MICRON: Listing("Micron", True, ("MTE.DE", "MU"))}
+    client.post("/inputs/seed")
+    client.put(f"/inputs/tickers/{MICRON}", json={"ticker": "WRONG"})
+
+    assert client.delete(f"/inputs/tickers/{MICRON}").status_code == 200
+    assert client.post("/inputs/seed").json()["matched"] == {MICRON: "MU"}
+
+
+def test_tickers_that_look_like_isins_are_refused(client: TestClient) -> None:
+    response = client.put(f"/inputs/tickers/{NVIDIA}", json={"ticker": NVIDIA})
+
+    assert response.status_code == 422
+    assert "that is an ISIN, not a ticker" in response.text

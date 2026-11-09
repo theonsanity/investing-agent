@@ -59,8 +59,9 @@ function Tickers({ data, reload }: { data: InputsData; reload: () => void }) {
       <div className="section-head"><h2>Positions and tickers</h2>
         <span className="count">{data.positions.filter((p) => !p.mapped).length} without a theme</span></div>
       <p className="note">
-        The rules name each position by its ticker. Several ISINs can share one (NVIDIA's share and CDR are one NVDA).
-        Matching fills in what it can from the starting theme map; it never overwrites your entries.
+        The rules name each position by its ticker, like NVDA, not its ISIN. Several ISINs can share one (NVIDIA's
+        share and CDR are one NVDA). Match tickers fills in empty ones and repairs any ISIN saved as a ticker; it never
+        overwrites a ticker you typed. Empty a field to remove its ticker.
       </p>
       <div className="form-row">
         <button className="button" disabled={action.busy} onClick={() => action.run(async () => {
@@ -87,7 +88,13 @@ function Tickers({ data, reload }: { data: InputsData; reload: () => void }) {
                   onChange={(e) => setEdits({ ...edits, [p.isin]: e.target.value })}
                   onBlur={() => {
                     const value = edits[p.isin]
-                    if (value && value !== p.ticker) api.setTicker(p.isin, value).then(reload)
+                    if (value === undefined || value.trim() === (p.ticker ?? '')) return
+                    action.run(async () => {
+                      await (value.trim() ? api.setTicker(p.isin, value.trim()) : api.clearTicker(p.isin))
+                      setEdits((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== p.isin)))
+                      reload()
+                      return value.trim() ? `${p.name}: ${value.trim().toUpperCase()}` : `${p.name}: ticker removed, press Match tickers`
+                    })
                   }} />
               </td>
               <td>{p.mapped ? null : <span className="tag">{p.ticker ? 'No theme' : 'No ticker'}</span>}</td>

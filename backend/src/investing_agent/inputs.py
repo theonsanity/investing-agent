@@ -220,10 +220,25 @@ class RatingEntry(BaseModel):
     note: str = ""
 
 
+ISIN = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
+
+
+def looks_like_isin(text: str) -> bool:
+    return bool(ISIN.match(text.strip().upper()))
+
+
 class TickerEntry(BaseModel):
     ticker: str
 
     _ticker = field_validator("ticker")(_ticker)
+
+    @field_validator("ticker")
+    @classmethod
+    def _not_an_isin(cls, value: str) -> str:
+        if looks_like_isin(value):
+            raise ValueError("that is an ISIN, not a ticker: enter the ticker, e.g. NVDA, or "
+                             "leave it empty and press Match tickers")
+        return value
 
 
 # --- SWS CSV ---
@@ -417,6 +432,14 @@ def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
         on_change()
         return entry
 
+    @api.delete("/tickers/{isin}")
+    def delete_ticker(isin: str) -> dict[str, str]:
+        """Forget a holding's ticker; Match tickers then looks it up again."""
+        with engine.begin() as db:
+            db.execute(sa.delete(position_tickers).where(position_tickers.c.isin == isin))
+        on_change()
+        return {"isin": isin}
+
     @api.put("/profiles/{ticker}")
     def put_profile(ticker: str, profile: Profile) -> Profile:
         values = profile.model_dump()
@@ -474,11 +497,13 @@ def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
     @api.post("/seed")
     def seed_inputs() -> dict[str, Any]:
         """Adds the starting theme map and matches unmapped holdings to tickers. Never
-        overwrites anything already entered."""
+        overwrites a ticker entered by hand, except an ISIN saved as a ticker: that is no
+        ticker, so it is matched again."""
         seed = load_seed(SEED_FILE.read_text())
         open_positions = holdings()
         with engine.connect() as db:
-            known = {r.isin for r in db.execute(sa.select(position_tickers.c.isin))}
+            known = {r.isin for r in db.execute(sa.select(position_tickers))
+                     if not looks_like_isin(r.ticker)}
             weighted = {r.ticker for r in db.execute(sa.select(lookthrough.c.ticker))}
         todo = [h for h in open_positions if h.isin not in known]
         lookup = [h.isin for h in todo if h.asset is AssetClass.STOCK
@@ -504,7 +529,8 @@ def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
                          for t, w in etf.weights.items()]))
             for isin, ticker in matched.items():
                 db.execute(insert(position_tickers).values(isin=isin, ticker=ticker)
-                           .on_conflict_do_nothing(index_elements=["isin"]))
+                           .on_conflict_do_update(index_elements=["isin"],
+                                                  set_={"ticker": ticker}))
             described = ({r.ticker for r in db.execute(sa.select(profiles.c.ticker))}
                          | {r.ticker for r in db.execute(sa.select(lookthrough.c.ticker))})
             names = {h.isin: h.name for h in open_positions}

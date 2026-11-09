@@ -134,6 +134,7 @@ export const api = {
   inputs: () => request<Inputs>('/inputs'),
   seed: () => request<SeedResult>('/inputs/seed', { method: 'POST' }),
   setTicker: (isin: string, ticker: string) => request<unknown>(`/inputs/tickers/${at(isin)}`, json('PUT', { ticker })),
+  clearTicker: (isin: string) => request<unknown>(`/inputs/tickers/${at(isin)}`, { method: 'DELETE' }),
   setProfile: (p: Profile) => request<unknown>(`/inputs/profiles/${at(p.ticker)}`, json('PUT', {
     theme: p.theme, sub: p.sub, country: p.country, speculative: p.speculative, scalable_tag: p.scalable_tag,
   })),
