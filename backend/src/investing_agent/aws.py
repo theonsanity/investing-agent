@@ -19,8 +19,8 @@ _engine = engine_from_env()
 
 
 def _refresh_in_background() -> None:
-    """After an upload: fetch prices for any new stocks and rewrite the live check's
-    snapshot, without waiting."""
+    """After an upload: fetch prices for any new stocks, match them to tickers and rewrite
+    the live check's snapshot, without waiting."""
     import json
     import os
 
@@ -28,7 +28,7 @@ def _refresh_in_background() -> None:
 
     if name := os.environ.get("JOBS_FUNCTION_NAME"):
         boto3.client("lambda").invoke(FunctionName=name, InvocationType="Event", Payload=json.dumps(
-            {"jobs": ["refresh-market", "snapshot"]}))
+            {"jobs": ["refresh-market", "match-tickers", "snapshot"]}))
 
 
 app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,

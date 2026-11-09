@@ -45,7 +45,8 @@ def test_rule_thresholds_load_with_the_spec_values() -> None:
     assert limits.tranche_fraction == Decimal("0.3333")
     assert [s.mult for s in limits.volatility_multipliers] == [1, Decimal("0.75"), Decimal("0.5")]
     assert limits.country_cap.exclude == ["US"]
-    assert limits.buckets["CoreHold"].max_eur == 900
+    assert limits.roles["Steady"].max_eur == 900
+    assert limits.roles["ETF"].min_pct == 15
 
 
 def test_thresholds_that_contradict_themselves_are_refused() -> None:
@@ -180,7 +181,6 @@ def test_ratings_keep_their_history_and_show_the_latest(
 
 @pytest.mark.parametrize(("path", "body"), [
     ("/inputs/profiles/X", {"theme": "a", "sub": "b", "country": "USA"}),
-    ("/inputs/profiles/X", {"theme": "a", "sub": "b", "country": "US", "scalable_tag": "Moon"}),
     ("/inputs/lookthrough/X", {"weights": {"a": "0.7", "b": "0.6"}}),
     ("/inputs/lookthrough/X", {"weights": {"a": "-0.1"}}),
     ("/inputs/tickers/X", {"ticker": "  "}),

@@ -3,12 +3,17 @@ import { authHeader } from './auth'
 // Typed access to the FastAPI backend (proxied under /api in development).
 
 export type Status = 'OK' | 'WARN' | 'BREACH'
-export type Bucket = 'Prime' | 'DeepValue' | 'GrowthCompounder' | 'CoreHold' | 'Speculative' | 'ETF'
-export const BUCKETS: Bucket[] = ['Prime', 'DeepValue', 'GrowthCompounder', 'CoreHold', 'Speculative', 'ETF']
-export const BUCKET_LABELS: Record<string, string> = {
-  Prime: '👑 Prime', DeepValue: '🟢 Deep Value', GrowthCompounder: '🚀 Growth Compounder',
-  CoreHold: '🔵 Core Hold', Speculative: '⚡ Speculative', ETF: 'ETF', Unclassified: 'Unclassified',
+export type Role = 'Compounder' | 'Growth' | 'Cyclical' | 'Value' | 'Steady' | 'Speculative' | 'ETF'
+export const STOCK_ROLES: Role[] = ['Compounder', 'Growth', 'Cyclical', 'Value', 'Steady', 'Speculative']
+export const ROLE_LABELS: Record<string, string> = {
+  Compounder: '🏛 Compounder', Growth: '🚀 Growth', Cyclical: '🔄 Cyclical', Value: '🧱 Value',
+  Steady: '🔵 Steady', Speculative: '⚡ Speculative', ETF: 'ETF', Unclassified: 'Unclassified',
 }
+export type Zone = 'buy_zone' | 'fair' | 'expensive' | 'unknown'
+export const ZONE_LABELS: Record<Zone, string> = {
+  buy_zone: '🟢 Buy zone', fair: '⚪ Fair', expensive: '🔴 Expensive', unknown: '– No data',
+}
+export type Signal = { zone: Zone; discount_pct: string | null; falling: boolean; source: 'SWS' | 'Yahoo' | null }
 export const RATINGS = ['Strong Buy', 'Buy', 'Accumulate', 'Hold', 'Wait', 'Sell', 'Strong Sell', 'Avoid'] as const
 
 export type Finding = {
@@ -17,29 +22,31 @@ export type Finding = {
 }
 export type ReviewPosition = {
   ticker: string; name: string; isins: string[]; etf: boolean; value: string | null; weight: string | null
-  cost: string | null; return_pct: string | null; bucket: Bucket | null; scalable_tag: Bucket | null
+  cost: string | null; return_pct: string | null
+  role: Role | null; proposed_role: Role | null; overridden: boolean; signal: Signal | null
   theme: string | null; sub: string | null; country: string | null; status: Status
-  bucket_source: 'SWS' | 'Yahoo' | null; sws_pulled_on: string | null; stale: boolean
+  sws_pulled_on: string | null; stale: boolean
 }
 export type Share = { name: string; pct: string }
 export type Review = {
   as_of: string; priced_at: string | null; total: string; drawdown: string | null; brake_since: string | null
   counts: { BREACH: number; WARN: number }; findings: Finding[]; positions: ReviewPosition[]
-  allocation: { bucket: string; label: string; value: string; pct: string; target_pct: string | null; drift: boolean }[]
+  allocation: {
+    role: string; label: string; value: string; pct: string
+    min_pct: string | null; max_pct: string | null; drift: boolean
+  }[]
   themes: Share[]; subthemes: Share[]; countries: Share[]
-  mismatches: { ticker: string; computed: Bucket; tag: Bucket }[]
   stale_sws: string[]; lookthrough: Record<string, Record<string, string>>; footer: string
 }
 export type TradeCheck = {
   verdict: 'PASS' | 'WARN' | 'BLOCK'; side: 'buy' | 'sell'; ticker: string; size: string; fired: Finding[]
-  position_value: string; weight: string; bucket: Bucket | null; bucket_label: string | null
+  position_value: string; weight: string; role: Role | null; role_label: string | null
+  signal: Zone | null; falling: boolean
   theme: string | null; theme_pct: string | null; max_pass: string | null
   sale: { proceeds: string; gain: string; tax_due: string; net_proceeds: string } | null
   priced_at: string | null; footer: string
 }
-export type Profile = {
-  ticker: string; theme: string; sub: string; country: string; speculative: boolean; scalable_tag: Bucket | null
-}
+export type Profile = { ticker: string; theme: string; sub: string; country: string; speculative: boolean }
 export type SwsValues = {
   ticker: string; pulled_on: string; discount_pct: string; growth_pct: string; weekly_vol_pct: string | null
   health_score: number | null; future_score: number | null; analyst_count: number | null
@@ -69,7 +76,7 @@ export type ScoreCheck = { axis: keyof Axes; label: string; passed: boolean | nu
 export type Scored = {
   isin: string; name: string; sector: string | null; held: boolean; axes: Axes
   total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
-  trend: 'up' | 'down' | 'sideways' | null; flags: string[]
+  trend: 'up' | 'down' | 'sideways' | null; flags: string[]; proposed_role?: Role | null
 }
 export type Screened = {
   isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
@@ -120,6 +127,7 @@ const at = (ticker: string) => encodeURIComponent(ticker)
 
 export const api = {
   rules: () => request<Rule[]>('/rules'),
+  setRole: (ticker: string, role: Role | null) => request<unknown>(`/roles/${encodeURIComponent(ticker)}`, json('PUT', { role })),
   scores: () => request<Scored[]>('/scores'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
@@ -132,12 +140,6 @@ export const api = {
   performance: () => request<Performance>('/performance'),
   status: () => request<UploadStatus>('/status'),
   inputs: () => request<Inputs>('/inputs'),
-  seed: () => request<SeedResult>('/inputs/seed', { method: 'POST' }),
-  setTicker: (isin: string, ticker: string) => request<unknown>(`/inputs/tickers/${at(isin)}`, json('PUT', { ticker })),
-  clearTicker: (isin: string) => request<unknown>(`/inputs/tickers/${at(isin)}`, { method: 'DELETE' }),
-  setProfile: (p: Profile) => request<unknown>(`/inputs/profiles/${at(p.ticker)}`, json('PUT', {
-    theme: p.theme, sub: p.sub, country: p.country, speculative: p.speculative, scalable_tag: p.scalable_tag,
-  })),
   setLookthrough: (ticker: string, weights: Record<string, string>) =>
     request<unknown>(`/inputs/lookthrough/${at(ticker)}`, json('PUT', { weights })),
   addSws: (pulledOn: string, rows: Record<string, unknown>[]) =>

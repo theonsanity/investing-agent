@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Report, type Scored } from '../api'
+import { api, ROLE_LABELS, type Report, type Role, type Scored } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 import { AXIS_LABELS } from '../format'
@@ -86,6 +86,11 @@ function ReportView({ isin, onWatchChange }: { isin: string; onWatchChange: () =
 
 export default function Analyze() {
   const scores = useLoad(api.scores)
+  const review = useLoad(api.review)
+  const roleOf = (r: Scored): { role: Role | null; mine: boolean } => {
+    const held = review.data?.positions.find((p) => p.isins.includes(r.isin))
+    return held ? { role: held.role, mine: true } : { role: r.proposed_role ?? null, mine: false }
+  }
   const fromHash = () => decodeURIComponent(window.location.hash.split('/')[1] ?? '')
   const [isin, setIsin] = useState(fromHash)
   const [input, setInput] = useState('')
@@ -119,7 +124,7 @@ export default function Analyze() {
             <table>
               <thead>
                 <tr>
-                  <th>Stock</th><th>Sector</th><th className="num">Score</th>
+                  <th>Stock</th><th>Sector</th><th>Role</th><th className="num">Score</th>
                   <th className="num">Value</th><th className="num">Growth</th><th className="num">Past</th>
                   <th className="num">Health</th><th className="num">Dividends</th><th>Trend</th><th />
                 </tr>
@@ -129,6 +134,10 @@ export default function Analyze() {
                   <tr key={r.isin}>
                     <td><a href={`#analyze/${r.isin}`}>{r.name}</a>{r.held ? null : <span className="isin">watchlist</span>}</td>
                     <td className="muted">{r.sector ?? '–'}</td>
+                    <td className="nowrap">{(() => {
+                      const { role, mine } = roleOf(r)
+                      return role ? <>{ROLE_LABELS[role]}{mine ? null : <span className="isin">if bought</span>}</> : <span className="muted">–</span>
+                    })()}</td>
                     <td className="num"><ScoreCell row={r} /></td>
                     {(['value', 'growth', 'past', 'health', 'dividends'] as const).map((a) => (
                       <td key={a} className={`num ${a === 'health' && r.axes.health < 2 && r.gate !== 'not_enough_data' ? 'neg' : ''}`}>{r.axes[a]}</td>

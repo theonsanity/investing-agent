@@ -142,17 +142,18 @@ function Body({ data }: { data: Review }) {
       </section>
 
       <section>
-        <div className="section-head"><h2>Allocation against target</h2><span className="count">drift over ±3 points flagged</span></div>
+        <div className="section-head"><h2>Allocation by role</h2><span className="count">outside its range flagged</span></div>
         <table>
-          <thead><tr><th>Bucket</th><th className="num">Value</th><th className="num">Share</th><th className="num">Target</th><th /></tr></thead>
+          <thead><tr><th>Role</th><th className="num">Value</th><th className="num">Share</th><th className="num">Range</th><th /></tr></thead>
           <tbody>
             {data.allocation.map((a) => (
-              <tr key={a.bucket}>
+              <tr key={a.role}>
                 <td>{a.label}</td>
                 <td className="num">{eur(a.value)}</td>
                 <td className="num">{pct(a.pct)}</td>
-                <td className="num muted">{a.target_pct == null ? '–' : pct(a.target_pct)}</td>
-                <td>{a.drift ? <span className="tag">Drift</span> : null}</td>
+                <td className="num muted">{a.min_pct == null && a.max_pct == null ? '–'
+                  : a.min_pct == null ? `up to ${pct(a.max_pct)}` : `${pct(a.min_pct)}–${pct(a.max_pct)}`}</td>
+                <td>{a.drift ? <span className="tag">{a.min_pct != null && Number(a.pct) < Number(a.min_pct) ? 'Under' : 'Over'}</span> : null}</td>
               </tr>
             ))}
           </tbody>
@@ -167,20 +168,6 @@ function Body({ data }: { data: Review }) {
           <Exposure title="Countries (R7)" rows={data.countries.filter((c) => c.name !== 'US')} warn={t('country')[0]} breach={t('country')[1]} note="The US is not capped." />
         </div>
       </section>
-
-      {data.mismatches.length ? (
-        <section>
-          <div className="section-head"><h2>Re-tag in Scalable</h2><span className="count">{data.mismatches.length}</span></div>
-          <table>
-            <thead><tr><th>Stock</th><th>Tagged in Scalable</th><th>Rules say</th></tr></thead>
-            <tbody>
-              {data.mismatches.map((m) => (
-                <tr key={m.ticker}><td>{m.ticker}</td><td className="muted">{m.tag}</td><td>{m.computed}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      ) : null}
 
       {data.stale_sws.length ? (
         <section>

@@ -33,7 +33,7 @@ from investing_agent.tax import AssetClass
 RULES_FILE = Path(__file__).with_name("rules.yaml")
 SEED_FILE = Path(__file__).with_name("themes_seed.yaml")
 
-Bucket = Literal["Prime", "DeepValue", "GrowthCompounder", "CoreHold", "Speculative", "ETF"]
+Role = Literal["Compounder", "Growth", "Cyclical", "Value", "Steady", "Speculative", "ETF"]
 Rating = Literal["Strong Buy", "Buy", "Accumulate", "Hold", "Wait", "Sell", "Strong Sell",
                  "Avoid"]
 
@@ -83,27 +83,29 @@ class ThesisReview(_Strict):
 class DrawdownBrake(_Strict):
     trigger_pct: Decimal
     release_pct: Decimal
-    allowed_buckets: list[Bucket]
+    allowed_roles: list[Role]
 
 
-class GapZone(_Strict):
-    prime_like_discount: Decimal
-    below: Bucket
-    above: Bucket
+class RoleRules(_Strict):
+    compounder_health: int
+    compounder_past: int
+    compounder_total: int
+    growth_min: int
+    value_min: int
+    value_growth_max: int
+    cyclical_drop_pct: Decimal
+    cyclical_revenue_drop_pct: Decimal
+    cyclical_subthemes: list[str]
 
 
-class BucketRules(_Strict):
-    prime_discount: Decimal
-    growth_over: Decimal
-    deep_value_discount: Decimal
-    deep_value_growth_under: Decimal
-    speculative_max_health: int
-
-
-class BucketTarget(_Strict):
-    target_pct: Decimal = Field(ge=0, le=100)
-    min_eur: Decimal | None = None
+class RoleLimits(_Strict):
     max_eur: Decimal | None = None
+    min_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    max_pct: Decimal | None = Field(default=None, ge=0, le=100)
+
+
+class ValuationSignal(_Strict):
+    buy_zone_discount: Decimal
 
 
 class Thresholds(_Strict):
@@ -120,20 +122,21 @@ class Thresholds(_Strict):
     cooloff_days: int
     tranche_fraction: Decimal = Field(gt=0, le=1)
     drawdown_brake: DrawdownBrake
-    bucket_drift_pp: Decimal
     sws_stale_days: int
-    gap_zone: GapZone
-    bucket_rules: BucketRules
     history_days: int = Field(gt=0)
-    buckets: dict[Bucket, BucketTarget]
+    role_rules: RoleRules
+    role_change_weeks: int = Field(gt=0)
+    roles: dict[Role, RoleLimits]
+    valuation_signal: ValuationSignal
 
     @model_validator(mode="after")
     def _consistent(self) -> Thresholds:
         limits = [s.max_weekly_vol for s in self.volatility_multipliers]
         if limits != sorted(limits):
             raise ValueError("volatility_multipliers must be in ascending max_weekly_vol")
-        if sum(b.target_pct for b in self.buckets.values()) != 100:
-            raise ValueError("bucket target_pct values must add up to 100")
+        missing = set(Role.__args__) - set(self.roles)  # type: ignore[attr-defined]
+        if missing:
+            raise ValueError(f"roles missing from rules.yaml: {', '.join(sorted(missing))}")
         return self
 
 
@@ -188,7 +191,7 @@ class Profile(BaseModel):
     sub: str = Field(min_length=1)
     country: str = Field(pattern=r"^[A-Za-z]{2}$")
     speculative: bool = False
-    scalable_tag: Bucket | None = None
+    scalable_tag: str | None = None  # no longer used: roles replaced the Scalable buckets
 
     @field_validator("theme", "sub")
     @classmethod
@@ -382,9 +385,11 @@ def _text(value: Decimal | None) -> str | None:
 def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
            describe: Callable[[Sequence[str]], Mapping[str, Listing]],
            clock: Callable[[], datetime],
-           on_change: Callable[[], None] = lambda: None) -> APIRouter:
+           on_change: Callable[[], None] = lambda: None
+           ) -> tuple[APIRouter, Callable[[], dict[str, Any]]]:
     """`holdings` lists the open positions; `describe` looks ISINs up (OpenFIGI);
-    `on_change` runs after every change, e.g. to rewrite the live check's snapshot."""
+    `on_change` runs after every change, e.g. to rewrite the live check's snapshot.
+    Also returns the ticker matching, for the scheduled jobs."""
     api = APIRouter(prefix="/inputs")
 
     @api.get("")
@@ -540,4 +545,4 @@ def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
         on_change()
         return {"matched": matched, "needs_profile": needs_profile, "unmatched": unmatched}
 
-    return api
+    return api, seed_inputs

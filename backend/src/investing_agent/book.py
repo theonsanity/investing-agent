@@ -14,12 +14,14 @@ from typing import Literal
 
 import sqlalchemy as sa
 from pydantic import TypeAdapter
+from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import risk, scalable, scores, tax
-from investing_agent.inputs import Profile
+from investing_agent.inputs import Profile, Role, Thresholds, thresholds
+from investing_agent.roles import Signal, auto_profile, propose, signal
 from investing_agent.market import Fundamentals, MarketData, close_on_or_before
-from investing_agent.store import (lookthrough, position_tickers, profiles, ratings, rule_state,
-                                   sws_values)
+from investing_agent.store import (lookthrough, position_tickers, profiles, ratings, roles_table,
+                                   rule_state, sws_values)
 
 RECENT = timedelta(days=7)  # a close older than this counts as missing
 PORTFOLIO = "PORTFOLIO"  # rule_state ticker for portfolio-wide state (R12)
@@ -132,6 +134,16 @@ class Book:
     brake_since: date | None = None  # R12
     drawdown: Decimal | None = None  # % below the performance peak, ≤ 0
     priced_at: str | None = None  # when the prices were taken, for messages
+    roles: dict[str, Role] = field(default_factory=dict)  # in force (override, stored, or proposed)
+    proposed: dict[str, Role] = field(default_factory=dict)  # what this week's data points to
+    overridden: tuple[str, ...] = ()  # tickers whose role you set by hand
+    signals: dict[str, Signal] = field(default_factory=dict)
+
+    def role(self, ticker: str) -> Role | None:
+        found = self.roles.get(ticker)
+        if found is None and (held := self.position(ticker)) is not None and held.etf:
+            return "ETF"
+        return found
 
     @property
     def total(self) -> Decimal:
@@ -173,7 +185,8 @@ def from_json(data: bytes) -> Book:
 
 
 def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
-         as_of: date) -> Book:
+         as_of: date, limits: Thresholds | None = None) -> Book:
+    limits = limits or thresholds()
     with engine.connect() as db:
         mapped: dict[str, str] = {r.isin: r.ticker
                                   for r in db.execute(sa.select(position_tickers))}
@@ -193,6 +206,7 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         for r in db.execute(sa.select(ratings).order_by(ratings.c.updated)):
             notes.setdefault(r.ticker, []).append(RatingNote(r.updated, r.rating, r.note))
         state = db.execute(sa.select(rule_state)).all()
+        stored_roles = {r.ticker: r for r in db.execute(sa.select(roles_table))}
 
     def ticker(isin: str) -> str:
         return mapped.get(isin, isin)
@@ -214,6 +228,44 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         positions.append(Position(
             name, held[0][0].name, held[0][0].asset is tax.AssetClass.EQUITY_ETF,
             tuple(Line(h.isin, h.quantity, close) for h, close in held), cost))
+
+    # Company data and score per stock, from the listing with data (NVIDIA's CDR has none).
+    companies: dict[str, tuple[str, Fundamentals]] = {}
+    for p in positions:
+        for line in sorted(p.lines, key=lambda x: x.shares, reverse=True):
+            if not p.etf and (company := market.fundamentals(line.isin)) is not None:
+                companies[p.ticker] = (line.isin, company)
+                break
+    proposed: dict[str, Role] = {}
+    trends: dict[str, str | None] = {}
+    for p in positions:
+        found_company = companies.get(p.ticker)
+        company = found_company[1] if found_company else None
+        if p.ticker not in profile_rows and found_company is not None:
+            auto = auto_profile(company, found_company[0])
+            if auto is not None:
+                profile_rows[p.ticker] = auto
+        score = None
+        if company is not None:
+            others = [c for t, (_, c) in companies.items() if t != p.ticker]
+            score = scores.score(company, scores.Peers.of(company, others))
+        role = propose(p.etf, profile_rows.get(p.ticker), company, score, limits)
+        if role is not None:
+            proposed[p.ticker] = role
+        isin = found_company[0] if found_company else p.lines[0].isin
+        trends[p.ticker] = scores.trend(market.daily_closes(isin, as_of - timedelta(days=400),
+                                                            as_of))
+    in_force: dict[str, Role] = {}
+    overridden = []
+    for p in positions:
+        row = stored_roles.get(p.ticker)
+        if row is not None and row.override:
+            in_force[p.ticker] = row.override
+            overridden.append(p.ticker)
+        elif row is not None and row.role:
+            in_force[p.ticker] = row.role
+        elif p.ticker in proposed:
+            in_force[p.ticker] = proposed[p.ticker]
 
     # Stocks without SWS numbers get Yahoo estimates; SWS numbers without a weekly
     # volatility get it from a year of closes (spec R1).
@@ -250,7 +302,11 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         brake_since=next((r.first_flagged for r in state
                           if r.rule_id == "R12" and r.ticker == PORTFOLIO), None),
         drawdown=risk.drawdown(rows, market, as_of),
-        priced_at=f"closing prices of {as_of.isoformat()}")
+        priced_at=f"closing prices of {as_of.isoformat()}",
+        roles=in_force, proposed=proposed, overridden=tuple(overridden),
+        signals={p.ticker: signal(latest[p.ticker].discount_pct if p.ticker in latest else None,
+                                  trends.get(p.ticker), limits)
+                 for p in positions if not p.etf})
 
 
 def _trades(rows: list[scalable.BrokerRow], ticker: Callable[[str], str],
@@ -282,3 +338,34 @@ def save_state(engine: sa.Engine, first_flagged: Mapping[str, date],
         db.execute(sa.delete(rule_state))
         if values:
             db.execute(sa.insert(rule_state).values(values))
+
+
+def save_roles(engine: sa.Engine, book: Book, limits: Thresholds | None = None) -> dict[str, str]:
+    """The weekly role update, after fresh scores: a different role takes over only after
+    role_change_weeks scorings in a row. Returns the roles that changed."""
+    from investing_agent.roles import next_role
+
+    limits = limits or thresholds()
+    changed = {}
+    with engine.begin() as db:
+        stored = {r.ticker: r for r in db.execute(sa.select(roles_table))}
+        for p in book.positions:
+            if p.etf:
+                continue
+            row = stored.get(p.ticker)
+            role, pending, streak = next_role(
+                row.role if row else None, row.pending if row else None,
+                row.streak if row else 0, book.proposed.get(p.ticker), limits)
+            if row is not None and row.role and role != row.role:
+                changed[p.ticker] = f"{row.role} → {role}"
+            values = {"role": role, "pending": pending, "streak": streak}
+            db.execute(insert(roles_table).values(ticker=p.ticker, override=None, **values)
+                       .on_conflict_do_update(index_elements=["ticker"], set_=values))
+    return changed
+
+
+def set_override(engine: sa.Engine, ticker: str, role: Role | None) -> None:
+    with engine.begin() as db:
+        db.execute(insert(roles_table).values(ticker=ticker, role=None, pending=None, streak=0,
+                                              override=role)
+                   .on_conflict_do_update(index_elements=["ticker"], set_={"override": role}))

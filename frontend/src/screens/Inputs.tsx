@@ -1,8 +1,5 @@
 import { useState } from 'react'
-import {
-  api, BUCKET_LABELS, BUCKETS, RATINGS, type Bucket, type ImportResult, type Inputs as InputsData,
-  type Profile, type SeedResult, type Settings,
-} from '../api'
+import { api, RATINGS, type ImportResult, type Inputs as InputsData, type Settings } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 
@@ -28,7 +25,7 @@ function Upload({ onDone }: { onDone: () => void }) {
   return (
     <section style={{ marginTop: 0 }}>
       <div className="section-head"><h2>Scalable export</h2></div>
-      <p className="note">In the Scalable app, export your broker transactions as CSV. Upload the whole history each time; trades you already uploaded are skipped.</p>
+      <p className="note">In the Scalable app, export your broker transactions as CSV. Upload the whole history each time; trades you already uploaded are skipped. New holdings get their ticker, theme, country and role automatically within a minute.</p>
       <div className={`drop ${over ? 'over' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true) }}
         onDragLeave={() => setOver(false)}
@@ -46,107 +43,6 @@ function Upload({ onDone }: { onDone: () => void }) {
           {result.rejected.length ? <span className="neg">; {result.rejected.length} rows unreadable ({result.rejected.map((r) => `line ${r.line}`).join(', ')})</span> : null}.
         </p>
       ) : null}
-    </section>
-  )
-}
-
-function Tickers({ data, reload }: { data: InputsData; reload: () => void }) {
-  const [seed, setSeed] = useState<SeedResult>()
-  const action = useAction()
-  const [edits, setEdits] = useState<Record<string, string>>({})
-  return (
-    <section>
-      <div className="section-head"><h2>Positions and tickers</h2>
-        <span className="count">{data.positions.filter((p) => !p.mapped).length} without a theme</span></div>
-      <p className="note">
-        The rules name each position by its ticker, like NVDA, not its ISIN. Several ISINs can share one (NVIDIA's
-        share and CDR are one NVDA). Match tickers fills in empty ones and repairs any ISIN saved as a ticker; it never
-        overwrites a ticker you typed. Empty a field to remove its ticker.
-      </p>
-      <div className="form-row">
-        <button className="button" disabled={action.busy} onClick={() => action.run(async () => {
-          const found = await api.seed(); setSeed(found); reload()
-          return `Matched ${Object.keys(found.matched).length}.`
-        })}>{action.busy ? 'Matching…' : 'Match tickers'}</button>
-        {action.message}
-      </div>
-      {seed && (seed.unmatched.length || seed.needs_profile.length) ? (
-        <p className="note neg">
-          {seed.unmatched.length ? `No ticker found for ${seed.unmatched.map((u) => u.name).join(', ')}. ` : ''}
-          {seed.needs_profile.length ? `Add a theme for ${seed.needs_profile.map((u) => u.ticker).join(', ')}.` : ''}
-        </p>
-      ) : null}
-      <table style={{ marginTop: 12 }}>
-        <thead><tr><th>Holding</th><th>ISIN</th><th>Ticker</th><th /></tr></thead>
-        <tbody>
-          {data.positions.map((p) => (
-            <tr key={p.isin}>
-              <td>{p.name}{p.etf ? <span className="isin">ETF</span> : null}</td>
-              <td className="muted">{p.isin}</td>
-              <td>
-                <input value={edits[p.isin] ?? p.ticker ?? ''} style={{ width: 130 }}
-                  onChange={(e) => setEdits({ ...edits, [p.isin]: e.target.value })}
-                  onBlur={() => {
-                    const value = edits[p.isin]
-                    if (value === undefined || value.trim() === (p.ticker ?? '')) return
-                    action.run(async () => {
-                      await (value.trim() ? api.setTicker(p.isin, value.trim()) : api.clearTicker(p.isin))
-                      setEdits((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== p.isin)))
-                      reload()
-                      return value.trim() ? `${p.name}: ${value.trim().toUpperCase()}` : `${p.name}: ticker removed, press Match tickers`
-                    })
-                  }} />
-              </td>
-              <td>{p.mapped ? null : <span className="tag">{p.ticker ? 'No theme' : 'No ticker'}</span>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  )
-}
-
-const EMPTY: Profile = { ticker: '', theme: '', sub: '', country: '', speculative: false, scalable_tag: null }
-
-function ProfileRow({ initial, reload }: { initial: Profile; reload: () => void }) {
-  const [p, setP] = useState(initial)
-  const action = useAction()
-  const isNew = !initial.ticker
-  const edit = (patch: Partial<Profile>) => setP({ ...p, ...patch })
-  return (
-    <tr>
-      <td>{isNew ? <input value={p.ticker} placeholder="LIN" style={{ width: 100 }} onChange={(e) => edit({ ticker: e.target.value })} /> : <strong>{p.ticker}</strong>}</td>
-      <td><input value={p.theme} style={{ width: 130 }} onChange={(e) => edit({ theme: e.target.value })} /></td>
-      <td><input value={p.sub} style={{ width: 110 }} onChange={(e) => edit({ sub: e.target.value })} /></td>
-      <td><input value={p.country} style={{ width: 44 }} maxLength={2} onChange={(e) => edit({ country: e.target.value })} /></td>
-      <td><input type="checkbox" checked={p.speculative} onChange={(e) => edit({ speculative: e.target.checked })} aria-label="Speculative" /></td>
-      <td>
-        <select value={p.scalable_tag ?? ''} onChange={(e) => edit({ scalable_tag: (e.target.value || null) as Bucket | null })}>
-          <option value="">–</option>
-          {BUCKETS.map((b) => <option key={b} value={b}>{BUCKET_LABELS[b]}</option>)}
-        </select>
-      </td>
-      <td className="nowrap">
-        <button className="link-button" disabled={action.busy} onClick={() => action.run(async () => {
-          await api.setProfile(p); if (isNew) { setP(EMPTY); reload() }
-        })}>{isNew ? 'Add' : 'Save'}</button> {action.message}
-      </td>
-    </tr>
-  )
-}
-
-function Themes({ data, reload }: { data: InputsData; reload: () => void }) {
-  return (
-    <section>
-      <div className="section-head"><h2>Theme map</h2><span className="count">{data.profiles.length} tickers</span></div>
-      <p className="note">Theme, sub-theme and country per ticker (rules R5–R7), plus stocks you may buy later. Speculative forces the ⚡ bucket. The Scalable tag is the bucket you tagged in Scalable; a difference shows as "re-tag".</p>
-      <table>
-        <thead><tr><th>Ticker</th><th>Theme</th><th>Sub-theme</th><th>Country</th><th>Spec.</th><th>Scalable tag</th><th /></tr></thead>
-        <tbody>
-          <ProfileRow key="new" initial={EMPTY} reload={reload} />
-          {data.profiles.map((p) => <ProfileRow key={p.ticker} initial={p} reload={reload} />)}
-        </tbody>
-      </table>
     </section>
   )
 }
@@ -213,8 +109,10 @@ function SwsNumbers({ data, reload }: { data: InputsData; reload: () => void }) 
   )
   return (
     <section>
-      <div className="section-head"><h2>SWS numbers</h2><span className="count">stale after 45 days</span></div>
+      <div className="section-head"><h2>SWS numbers (optional)</h2><span className="count">stale after 45 days</span></div>
       <p className="note">
+        They sharpen the valuation signal: without them it uses the analysts' mean target price from Yahoo.
+        
         From Simply Wall St. A CSV needs the columns ticker, discount_pct, growth_pct and optionally weekly_vol_pct,
         health_score, future_score, analyst_count, profitable. Fractions like 0.335 count as 33.5%.
       </p>
@@ -330,8 +228,6 @@ export default function Inputs() {
       <State of={inputs} what="your inputs">
         {(data) => (
           <>
-            <Tickers data={data} reload={inputs.reload} />
-            <Themes data={data} reload={inputs.reload} />
             <Lookthrough data={data} reload={inputs.reload} />
             <SwsNumbers data={data} reload={inputs.reload} />
             <Ratings data={data} reload={inputs.reload} />

@@ -121,14 +121,16 @@ export class InvestingAgentStack extends Stack {
     // Live rule check every 5 minutes from the Xetra open (09:00) to the US close (22:00).
     // It reads the snapshot from S3 and quotes from Yahoo; the database stays paused.
     run('LiveCheck', { ...berlin, minute: '*/5', hour: '9-21', weekDay: 'MON-FRI' }, ['live-check'])
-    // After the US close: closing prices, all 12 rules, what changed, tomorrow's snapshot.
-    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'evening-check'])
+    // After the US close: closing prices, new holdings matched to tickers, all 12 rules, what
+    // changed, tomorrow's snapshot.
+    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'match-tickers', 'evening-check'])
     // Scores: the tradable list on a weekday evening (gettex keeps its files for a day, so
     // none exist at weekends), Saturday-night batches of 13 minutes that classify, check market
-    // caps and score the whole universe, then fresh fundamentals for holdings and watchlist.
+    // caps and score the whole universe, then fresh fundamentals for holdings and watchlist,
+    // and the weekly role update (a new role takes over after 4 weeks in a row).
     run('UniverseList', { ...berlin, minute: '30', hour: '21', weekDay: 'TUE' }, ['universe-list'])
     run('UniverseBatches', { ...berlin, minute: '*/15', hour: '0-6', weekDay: 'SAT' }, ['universe'])
-    run('WeeklyScores', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-fundamentals'])
+    run('WeeklyScores', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-fundamentals', 'update-roles'])
 
     // Web hosting: private bucket behind CloudFront; /api/* goes to the HTTP API.
     const site = new s3.Bucket(this, 'Site', {

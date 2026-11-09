@@ -9,8 +9,8 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 ## How to use it
 
 1. **Upload your trades.** In the Scalable app, export your broker transactions as CSV, then upload it under **Inputs**. Upload the whole history each time; trades already uploaded are skipped.
-2. **Map your positions.** On **Inputs**, press **Match tickers**. It names each holding by its ticker and loads the starting theme map. Fill in the ticker or theme for anything it lists as missing.
-3. **Enter your SWS numbers and ratings.** On **Inputs**, add Simply Wall St discount, growth and weekly volatility (one by one or as a CSV), and a rating per stock. A rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
+2. **Nothing to map.** Each holding gets its ticker, theme, country and role automatically after an upload and every evening.
+3. **Optionally enter SWS numbers and ratings** on **Inputs**. Simply Wall St discounts sharpen the valuation signal (otherwise the analysts' target from Yahoo is used); a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
 4. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
 5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
 6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend). **Ideas** lists suggestions and the whole market by score.
@@ -31,7 +31,25 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 | R11 | A new position starts with ⅓ of its target size; the second third after an earnings report; adding below cost needs fresh SWS numbers |
 | R12 | 15% below the peak: new money only into ETFs and Deep Value until back above −5% |
 
-Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml). Each stock gets a bucket (Prime, Deep Value, Growth Compounder, Core Hold, Speculative) from its SWS numbers. Until you enter them, the app estimates the bucket from Yahoo: the discount to the analysts' mean target price, next year's forecast earnings growth, the health score and net income, marked "est." on Holdings. Weekly volatility comes from a year of prices when SWS doesn't give it.
+Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml).
+
+## Roles and the valuation signal
+
+Each stock gets a **role** from its score (value, growth, past performance, health and dividends, 0–6 points each) and its earnings history. The first match wins:
+
+| Role | When | Largest position | Share of portfolio |
+|---|---|---|---|
+| ⚡ Speculative | Fails the quality gate (under 12 of 30, or health under 2) | €500 | up to 5% |
+| 🔄 Cyclical | Revenue fell over 15% while operating profit fell over half in one year, or memory and chip-equipment makers | €1,200 | up to 15% |
+| 🏛 Compounder | Health and past performance 4+ and a total of 20+ | €3,000 | 35–45% |
+| 🚀 Growth | Growth 4+ | €1,500 | 15–20% |
+| 🧱 Value | Value 4+ and growth 3 or less | €1,200 | up to 10% |
+| 🔵 Steady | The rest that passes the gate | €900 | up to 10% |
+| ETF | — | — | 15–25% |
+
+A role changes only when the weekly scores point to a new one 4 weeks in a row (you get an email). Set a role yourself on **Holdings** to override it.
+
+The **valuation signal** says whether now is a time to add: 🟢 buy zone (20%+ below fair value), ⚪ fair, 🔴 expensive, and ↘ when the price trend is falling. Fair value is your SWS number, otherwise the analysts' mean target. Check a trade warns when you add to an expensive or falling stock.
 
 ## Alerts
 
@@ -42,7 +60,7 @@ All times are Berlin time, Monday to Friday. These are the only emails the app s
 
 Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
 
-Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night, and your holdings' and watchlist's fundamentals on Saturday at 08:00.
+Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night, and your holdings' and watchlist's company data and roles on Saturday at 08:00.
 
 Prices are daily closes in euros from Yahoo Finance, so totals can differ from Scalable's live prices. US companies use their US listing, converted at the ECB rate. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
 

@@ -16,19 +16,32 @@ country_cap: { warn_pct: 10, breach_pct: 12, exclude: [US] }           # R7
 thesis_review: { review_pct: -25, exit_pct: -40, spec_exit_pct: -50, review_days: 7, note_max_age_days: 30 }  # R8
 cooloff_days: 30                                                       # R10
 tranche_fraction: 0.3333                                               # R11
-drawdown_brake: { trigger_pct: -15, release_pct: -5, allowed_buckets: [ETF, DeepValue] }  # R12
-bucket_drift_pp: 3
+drawdown_brake: { trigger_pct: -15, release_pct: -5, allowed_roles: [ETF, Compounder] }  # R12
 sws_stale_days: 45
-gap_zone: { prime_like_discount: 30, below: CoreHold, above: DeepValue }
-# Bucket classifier (spec §3): discount and growth in %, first match wins.
-bucket_rules: { prime_discount: 30, growth_over: 20, deep_value_discount: 20, deep_value_growth_under: 15, speculative_max_health: 2 }
 history_days: 90  # R9 / R10 report past trades from this many days back
 
-# Target share of the portfolio and position size per bucket (EUR).
-buckets:
-  Prime:            { target_pct: 33, min_eur: 2000, max_eur: 3000 }
-  DeepValue:        { target_pct: 12, min_eur: 1000, max_eur: 1500 }
-  GrowthCompounder: { target_pct: 22, min_eur: 800,  max_eur: 1200 }
-  CoreHold:         { target_pct: 12, min_eur: 600,  max_eur: 900 }
-  Speculative:      { target_pct: 5,  min_eur: 300,  max_eur: 500 }
-  ETF:              { target_pct: 16 }
+# Roles: what kind of company a stock is, decided from its score (five categories of 0-6
+# points: value, growth, past, health, dividends) and its earnings history. First match wins:
+#   Speculative  fails the quality gate (or is flagged speculative in the theme map)
+#   Cyclical     in one year revenue fell by more than cyclical_revenue_drop_pct and operating profit by
+#                more than cyclical_drop_pct (or into a loss); or a sub-theme in cyclical_subthemes
+#   Compounder   health and past at least compounder_health / compounder_past, total at least compounder_total
+#   Growth       growth at least growth_min
+#   Value        value at least value_min and growth at most value_growth_max
+#   Steady       everything else that passes the quality gate
+role_rules: { compounder_health: 4, compounder_past: 4, compounder_total: 20, growth_min: 4, value_min: 4, value_growth_max: 3, cyclical_drop_pct: 50, cyclical_revenue_drop_pct: 15, cyclical_subthemes: [memory, equipment] }
+role_change_weeks: 4  # a new role takes over after this many weekly scorings in a row
+
+# Per role: largest position (EUR, R1/R11) and the share of the portfolio it should have (%).
+roles:
+  Compounder:  { max_eur: 3000, min_pct: 35, max_pct: 45 }
+  Growth:      { max_eur: 1500, min_pct: 15, max_pct: 20 }
+  Cyclical:    { max_eur: 1200, max_pct: 15 }
+  Value:       { max_eur: 1200, max_pct: 10 }
+  Steady:      { max_eur: 900,  max_pct: 10 }
+  Speculative: { max_eur: 500,  max_pct: 5 }
+  ETF:         { min_pct: 15, max_pct: 25 }
+
+# Valuation signal: is now a good time to add? Discount to fair value (your SWS numbers, else the
+# analysts' mean target), and the price trend of the score.
+valuation_signal: { buy_zone_discount: 20 }

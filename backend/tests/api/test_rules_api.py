@@ -182,7 +182,7 @@ def test_the_rules_list_explains_each_rule_with_its_findings(portfolio: TestClie
     assert rules["R9"]["status"] == "OK"
 
 
-def test_a_stock_without_sws_numbers_gets_an_estimated_bucket(
+def test_without_sws_numbers_the_signal_uses_the_analysts_target(
         portfolio: TestClient, market: FakeMarket) -> None:
     from investing_agent.market import Fundamentals
     market.companies[MICRON] = Fundamentals(
@@ -192,6 +192,20 @@ def test_a_stock_without_sws_numbers_gets_an_estimated_bucket(
 
     mu = next(p for p in portfolio.get("/review").json()["positions"] if p["ticker"] == "MU")
 
-    # 26.7% below the analysts' target with 45% growth: Growth Compounder (Prime needs 30%).
-    assert (mu["bucket"], mu["bucket_source"], mu["sws_pulled_on"]) == (
-        "GrowthCompounder", "Yahoo", None)
+    # 26.7% below the analysts' target: in the buy zone (20% or more).
+    assert mu["signal"] == {"zone": "buy_zone", "discount_pct": "26.7", "falling": False,
+                            "source": "Yahoo"}
+    assert mu["sws_pulled_on"] is None
+
+
+def test_roles_can_be_set_by_hand_and_follow_the_data_weekly(
+        portfolio: TestClient, engine: sa.Engine) -> None:
+    response = portfolio.put("/roles/MU", json={"role": "Cyclical"})
+    assert response.status_code == 200, response.text
+    mu = next(p for p in portfolio.get("/review").json()["positions"] if p["ticker"] == "MU")
+    assert (mu["role"], mu["overridden"]) == ("Cyclical", True)
+
+    portfolio.put("/roles/MU", json={"role": None})
+    mu = next(p for p in portfolio.get("/review").json()["positions"] if p["ticker"] == "MU")
+    assert mu["overridden"] is False
+    assert portfolio.post("/jobs/update-roles").status_code == 200

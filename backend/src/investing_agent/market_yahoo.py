@@ -452,4 +452,5 @@ def _yahoo_fundamentals(ticker: yf.Ticker) -> Fundamentals | None:
         dividend_yield=rate / price if rate and price else None,
         dividends_per_share=dict(sorted(per_year.items())[-6:]),
         revenue_estimate_quarter=_quarter_revenue(ticker.revenue_estimate),
+        industry=info.get("industry"), country=info.get("country"),
     )

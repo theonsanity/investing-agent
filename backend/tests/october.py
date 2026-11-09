@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 from investing_agent.book import Book, Line, Position, RatingNote, Sws, Trade
+from investing_agent.roles import Signal
 from investing_agent.inputs import Profile
 
 AS_OF = date(2026, 10, 9)
@@ -77,6 +78,10 @@ def october(**changes: object) -> Book:
     book = Book(AS_OF, tuple(sorted(positions, key=lambda p: p.ticker)), profiles,
                 {"SEMI-ETF": {"ai_infra": Decimal(1)}}, sws, ratings, trades,
                 earnings={"MELI": (date(2026, 5, 7), date(2026, 8, 6))},
+                roles={"NVDA": "Growth", "MELI": "Growth", "LIN": "Steady", "NVO": "Value",
+                       "CRWV": "Speculative", "AL2SI": "Speculative"},
+                signals={"MELI": Signal("fair", Decimal(10), False),
+                         "LIN": Signal("fair", Decimal(5), False)},
                 drawdown=Decimal(-3), priced_at="closing prices of 2026-10-09")
     from dataclasses import replace
     return replace(book, **changes)  # type: ignore[arg-type]

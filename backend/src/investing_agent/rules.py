@@ -12,8 +12,8 @@ from decimal import Decimal
 from typing import Literal
 
 from investing_agent.book import PORTFOLIO, Book, Position
-from investing_agent.buckets import LABELS, classify
-from investing_agent.inputs import Bucket, Thresholds, thresholds
+from investing_agent.inputs import Role, Thresholds, thresholds
+from investing_agent.roles import LABELS
 
 Status = Literal["OK", "WARN", "BREACH"]
 SEVERITY: dict[str, int] = {"OK": 0, "WARN": 1, "BREACH": 2}
@@ -57,11 +57,12 @@ class Finding:
 
 @dataclass(frozen=True)
 class Allocation:
-    bucket: str
+    role: str
     value: Decimal
     pct: Decimal
-    target_pct: Decimal | None
-    drift: bool
+    min_pct: Decimal | None
+    max_pct: Decimal | None
+    drift: bool  # outside its range
 
 
 @dataclass(frozen=True)
@@ -69,13 +70,12 @@ class Review:
     book: Book
     total: Decimal
     findings: tuple[Finding, ...]
-    buckets: dict[str, Bucket | None]
+    roles: dict[str, Role | None]
     weights: dict[str, Decimal]  # ticker → % of the portfolio
     themes: dict[str, Decimal]  # %, ETFs by look-through
     subthemes: dict[str, Decimal]
     countries: dict[str, Decimal]
     allocation: tuple[Allocation, ...]
-    mismatches: dict[str, tuple[Bucket, Bucket]]  # ticker → (computed, Scalable tag)
     stale_sws: tuple[str, ...]
     first_flagged: dict[str, date]  # state to carry to the next run
     review_due: dict[str, date]
@@ -91,16 +91,17 @@ class Review:
 
 def explain(t: Thresholds) -> dict[str, str]:
     """Each rule in plain words, with today's thresholds from rules.yaml."""
-    b, v = t.buckets, t.volatility_multipliers
+    v = t.volatility_multipliers
     review = t.thesis_review
-    allowed = " and ".join(LABELS[x] for x in t.drawdown_brake.allowed_buckets)
+    allowed = " and ".join(LABELS[x] for x in t.drawdown_brake.allowed_roles)
     return {
-        "R1": f"Each bucket has a maximum position size (Prime €{b['Prime'].max_eur:,.0f}, Growth "
-              f"Compounder €{b['GrowthCompounder'].max_eur:,.0f}, Core Hold "
-              f"€{b['CoreHold'].max_eur:,.0f}). Jumpy stocks get less: up to {v[0].max_weekly_vol}% "
-              f"weekly volatility the full size, up to {v[1].max_weekly_vol}% {v[1].mult:.0%}, "
-              f"above that {v[-1].mult:.0%}. A warning when a position is more than "
-              f"{t.vol_tolerance_pct}% over its size.",
+        "R1": f"Each role has a largest position size (Compounder "
+              f"€{t.roles['Compounder'].max_eur:,.0f}, Growth €{t.roles['Growth'].max_eur:,.0f}, "
+              f"Cyclical €{t.roles['Cyclical'].max_eur:,.0f}, Speculative "
+              f"€{t.roles['Speculative'].max_eur:,.0f}). Jumpy stocks get less: up to "
+              f"{v[0].max_weekly_vol}% weekly volatility the full size, up to "
+              f"{v[1].max_weekly_vol}% {v[1].mult:.0%}, above that {v[-1].mult:.0%}. A warning "
+              f"when a position is more than {t.vol_tolerance_pct}% over its size.",
         "R2": f"No single stock should be too big. Over {t.single_name.warn_pct}% of the "
               f"portfolio: no new money. Over {t.single_name.breach_pct}%: trim back to "
               f"{t.single_name.trim_to_pct}%. NVIDIA's share and CDR count together.",
@@ -126,9 +127,10 @@ def explain(t: Thresholds) -> dict[str, str]:
                f"and no buying back within {t.cooloff_days} days of selling out, unless you "
                f"write down what broke the thesis.",
         "R11": f"Build a new position in thirds: the first buy at most "
-               f"{t.tranche_fraction:.0%} of its bucket's maximum, the second only after an "
-               f"earnings report. Adding to a stock below cost needs SWS numbers from the last "
-               f"{t.sws_stale_days} days that still fit its bucket.",
+               f"{t.tranche_fraction:.0%} of its role's largest size, the second only after an "
+               f"earnings report. Adding to a stock below cost is blocked while it is "
+               f"Speculative. Adding while the valuation signal says expensive, or the trend is "
+               f"falling, gets a warning.",
         "R12": f"If the portfolio falls {abs(t.drawdown_brake.trigger_pct)}% below its peak, new "
                f"money goes only into {allowed} until it is back within "
                f"{abs(t.drawdown_brake.release_pct)}% of the peak.",
@@ -148,7 +150,7 @@ class _Context:
     book: Book
     limits: Thresholds
     total: Decimal
-    buckets: dict[str, Bucket | None]
+    roles: dict[str, Role | None]
     weights: dict[str, Decimal]
     first_flagged: dict[str, date] = field(default_factory=dict)
     review_due: dict[str, date] = field(default_factory=dict)
@@ -168,13 +170,13 @@ class _Context:
 def _r1(c: _Context) -> list[Finding]:
     found, no_sws, no_vol = [], [], []
     for p in c.stocks:
-        bucket, value = c.buckets[p.ticker], p.value
+        role, value = c.roles[p.ticker], p.value
         if value is None:
             continue
-        if bucket is None:
+        if role is None:
             no_sws.append(p.ticker)
             continue
-        largest = c.limits.buckets[bucket].max_eur
+        largest = c.limits.roles[role].max_eur
         if largest is None:
             continue
         sws = c.book.sws.get(p.ticker)
@@ -187,11 +189,11 @@ def _r1(c: _Context) -> list[Finding]:
         if value > allowed:
             found.append(Finding(
                 "R1", "WARN", p.ticker,
-                f"{p.ticker} {eur(value)} is above its size for {LABELS[bucket]} at "
+                f"{p.ticker} {eur(value)} is above its size for {LABELS[role]} at "
                 f"{pct(vol)} weekly volatility ({eur(largest * mult)} + "
                 f"{c.limits.vol_tolerance_pct:.0f}%): no new money",
                 value, allowed, "EUR"))
-    return (found + c.missing("R1", "SWS numbers (or a Yahoo estimate)", no_sws)
+    return (found + c.missing("R1", "A role (company data to score)", no_sws)
             + c.missing("R1", "Weekly volatility", no_vol))
 
 
@@ -220,7 +222,7 @@ def _r3(c: _Context) -> list[Finding]:
     for p in c.stocks:
         if p.value is None or p.value >= limits.min_position_eur:
             continue
-        if c.buckets[p.ticker] == "Speculative":
+        if c.roles[p.ticker] == "Speculative":
             continue
         since = c.book.first_flagged.get(p.ticker, c.book.as_of)
         c.first_flagged[p.ticker] = since
@@ -303,7 +305,7 @@ def _r8(c: _Context) -> list[Finding]:
         fresh = any(n.updated >= today - timedelta(days=rule.note_max_age_days) for n in notes)
         due = c.book.review_due.get(p.ticker, today + timedelta(days=rule.review_days))
         c.review_due[p.ticker] = due
-        if c.buckets[p.ticker] == "Speculative" and change <= rule.spec_exit_pct:
+        if c.roles[p.ticker] == "Speculative" and change <= rule.spec_exit_pct:
             found.append(Finding("R8", "BREACH", p.ticker,
                                  f"Speculative {p.ticker} is {pct(change)} against cost: exit",
                                  change, rule.spec_exit_pct, higher_is_worse=False))
@@ -386,7 +388,7 @@ def _r12(c: _Context) -> list[Finding]:
     c.brake_since = since
     if since is None:
         return []
-    allowed = ", ".join(LABELS[b] for b in brake.allowed_buckets)
+    allowed = ", ".join(LABELS[b] for b in brake.allowed_roles)
     return [Finding("R12", "BREACH", PORTFOLIO,
                     f"The portfolio is {pct(drawdown)} below its peak (brake on since {since}): "
                     f"new money only into {allowed} until it is back above "
@@ -397,41 +399,34 @@ def _r12(c: _Context) -> list[Finding]:
 def evaluate(book: Book, limits: Thresholds | None = None) -> Review:
     limits = limits or thresholds()
     total = book.total
-    buckets = {p.ticker: classify(p.etf, book.profiles.get(p.ticker), book.sws.get(p.ticker),
-                                  limits) for p in book.positions}
+    roles = {p.ticker: book.role(p.ticker) for p in book.positions}
     weights = {p.ticker: v / total * 100 for p in book.positions
                if (v := p.value) is not None and total}
-    c = _Context(book, limits, total, buckets, weights)
+    c = _Context(book, limits, total, roles, weights)
     themes, r5 = _exposure(c, "R5", "theme")
     subthemes, r6 = _exposure(c, "R6", "sub")
     countries, r7 = _exposure(c, "R7", "country")
     findings = [*_r1(c), *_r2(c), *_r3(c), *_r4(c), *r5, *r6, *r7, *_r8(c), *_r9(c),
                 *_r10(c), *_r12(c)]
 
-    by_bucket: dict[str, Decimal] = {}
+    by_role: dict[str, Decimal] = {}
     for p in book.positions:
         if (value := p.value) is not None:
-            name: str = buckets[p.ticker] or "Unclassified"
-            by_bucket[name] = by_bucket.get(name, Decimal(0)) + value
-    targets: dict[str, Decimal] = {b: t.target_pct for b, t in limits.buckets.items()}
+            name: str = roles[p.ticker] or "Unclassified"
+            by_role[name] = by_role.get(name, Decimal(0)) + value
     allocation = []
-    for name in [*targets, "Unclassified"]:
-        value = by_bucket.get(name, Decimal(0))
+    for name in [*limits.roles, "Unclassified"]:
+        value = by_role.get(name, Decimal(0))
         if name == "Unclassified" and not value:
             continue
         share = value / total * 100 if total else Decimal(0)
-        target = targets.get(name)
-        allocation.append(Allocation(name, value, share, target,
-                                     target is not None and abs(share - target)
-                                     > limits.bucket_drift_pp))
-    mismatches: dict[str, tuple[Bucket, Bucket]] = {}
-    for p in book.positions:
-        profile, computed = book.profiles.get(p.ticker), buckets[p.ticker]
-        if profile and profile.scalable_tag and computed and profile.scalable_tag != computed:
-            mismatches[p.ticker] = (computed, profile.scalable_tag)
+        band = limits.roles.get(name)  # type: ignore[call-overload]
+        low, high = (band.min_pct, band.max_pct) if band else (None, None)
+        allocation.append(Allocation(name, value, share, low, high,
+                                     (low is not None and share < low)
+                                     or (high is not None and share > high)))
     stale_after = timedelta(days=limits.sws_stale_days)
     stale = tuple(sorted(p.ticker for p in book.positions if (s := book.sws.get(p.ticker))
-                         and book.as_of - s.pulled_on > stale_after))
-    return Review(book, total, tuple(findings), buckets, weights, themes, subthemes, countries,
-                  tuple(allocation), mismatches, stale, c.first_flagged, c.review_due,
-                  c.brake_since)
+                         and s.source == "SWS" and book.as_of - s.pulled_on > stale_after))
+    return Review(book, total, tuple(findings), roles, weights, themes, subthemes, countries,
+                  tuple(allocation), stale, c.first_flagged, c.review_due, c.brake_since)

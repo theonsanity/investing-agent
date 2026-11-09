@@ -18,7 +18,8 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Query
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import scalable, scores, tax, universe
+from investing_agent import roles, scalable, scores, tax, universe
+from investing_agent.inputs import thresholds
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import instruments, watchlist
@@ -77,6 +78,8 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 "axes": {axis: score.axis(axis) for axis in scores.AXES},
                 "total": score.total, "known": score.known, "gate": score.gate,
                 "trend": direction,
+                "proposed_role": roles.propose(False, None, company, score, thresholds())
+                if company else None,
                 "flags": ["strong_but_falling"] if score.gate == "pass"
                 and score.total >= scores.STRONG and direction == "down" else [],
                 "checks": score.checks,

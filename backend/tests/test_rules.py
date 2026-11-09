@@ -76,7 +76,8 @@ def losing(change: int, notes: tuple[RatingNote, ...] = (), due: date | None = N
     value = 1000 + 10 * change
     book = Book(AS_OF, (position("ABC", value, cost=1000), position("WORLD", 10_000, etf=True)),
                 {"ABC": Profile(theme="x", sub="x", country="US", speculative=speculative)},
-                ratings={"ABC": notes} if notes else {})
+                ratings={"ABC": notes} if notes else {},
+                roles={"ABC": "Speculative"} if speculative else {})
     return replace(book, review_due={"ABC": due} if due else {})
 
 
@@ -115,16 +116,17 @@ def test_r12_brake_holds_until_the_release_line() -> None:
     assert released.brake_since is None and "R12:PORTFOLIO" not in by_key(released)
 
 
-def test_r1_scales_the_bucket_maximum_by_volatility() -> None:
+def test_r1_scales_the_role_maximum_by_volatility() -> None:
     def growth(value: int, vol: str) -> Review:
         return evaluate(Book(AS_OF, (position("ABC", value), position("WORLD", 50_000, etf=True)),
                              {"ABC": Profile(theme="x", sub="x", country="US")},
-                             sws={"ABC": Sws(AS_OF, Decimal(10), Decimal(25), Decimal(vol))}))
+                             sws={"ABC": Sws(AS_OF, Decimal(10), Decimal(25), Decimal(vol))},
+                             roles={"ABC": "Growth"}))
 
-    # Growth Compounder max €1,200; at 9% weekly volatility ×0.5 = €600, +25% = €750.
-    assert "R1:ABC" not in by_key(growth(750, "9"))
-    assert by_key(growth(760, "9"))["R1:ABC"].status == "WARN"
-    assert "R1:ABC" not in by_key(growth(1500, "4"))  # ×1.0: 1,200 + 25%
+    # Growth max €1,500; at 9% weekly volatility ×0.5 = €750, +25% = €937.50.
+    assert "R1:ABC" not in by_key(growth(937, "9"))
+    assert by_key(growth(940, "9"))["R1:ABC"].status == "WARN"
+    assert "R1:ABC" not in by_key(growth(1875, "4"))  # ×1.0: 1,500 + 25%
 
 
 def test_missing_inputs_warn_instead_of_guessing() -> None:
@@ -137,14 +139,12 @@ def test_missing_inputs_warn_instead_of_guessing() -> None:
     assert found["R12:data missing: prices"].status == "WARN"
 
 
-def test_allocation_drift_and_scalable_mismatches() -> None:
-    book = october()
-    tagged = {**book.profiles, "NVDA": book.profiles["NVDA"].model_copy(
-        update={"scalable_tag": "Prime"})}
-    review = evaluate(replace(book, profiles=tagged))
+def test_allocation_per_role_against_its_range() -> None:
+    review = evaluate(october())
 
-    assert review.mismatches == {"NVDA": ("GrowthCompounder", "Prime")}
-    etf = next(a for a in review.allocation if a.bucket == "ETF")
-    assert round(etf.pct, 1) == Decimal("16.1") and not etf.drift  # target 16%
-    prime = next(a for a in review.allocation if a.bucket == "Prime")
-    assert prime.pct == 0 and prime.drift  # target 33%
+    etf = next(a for a in review.allocation if a.role == "ETF")
+    assert round(etf.pct, 1) == Decimal("16.1") and not etf.drift  # 15-25%
+    compounder = next(a for a in review.allocation if a.role == "Compounder")
+    assert compounder.pct == 0 and compounder.drift  # 35-45%
+    unknown = next(a for a in review.allocation if a.role == "Unclassified")
+    assert unknown.min_pct is None and not unknown.drift

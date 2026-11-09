@@ -70,6 +70,8 @@ class Fundamentals:
     dividend_yield: Decimal | None = None  # fraction
     dividends_per_share: dict[int, Decimal] = field(default_factory=dict)  # calendar year
     revenue_estimate_quarter: Decimal | None = None  # analysts, the quarter being reported next
+    industry: str | None = None  # e.g. "Semiconductors", as Yahoo names it
+    country: str | None = None  # headquarters, e.g. "United States"
 
     def series(self, metric: str) -> Series:
         return self.annual.get(metric) or [None] * len(self.years)

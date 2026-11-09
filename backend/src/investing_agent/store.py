@@ -136,3 +136,12 @@ rule_state = sa.Table(
     sa.Column("first_flagged", sa.Date, nullable=True),  # R3: under the minimum since
     sa.Column("review_due", sa.Date, nullable=True),  # R8: written thesis review due by
 )  # R12 keeps its brake start as first_flagged under ticker "PORTFOLIO"
+
+roles_table = sa.Table(
+    "roles", metadata,  # each stock's role, changed only by a run of weekly scorings or by hand
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("role", sa.Text, nullable=True),  # in force
+    sa.Column("pending", sa.Text, nullable=True),  # a different role the scorings point to
+    sa.Column("streak", sa.Integer, nullable=False),  # weekly scorings in a row for `pending`
+    sa.Column("override", sa.Text, nullable=True),  # set by hand; wins over the data
+)

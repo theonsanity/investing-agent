@@ -16,8 +16,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import benchmark, inputs, live, pretrade, scalable, scoring, tax, universe
 from investing_agent import book as books
-from investing_agent.buckets import LABELS
-from investing_agent.mail import EmailSender, LogSender
+from investing_agent.roles import LABELS
+from investing_agent.mail import Email, EmailSender, LogSender
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
 from investing_agent.inputs import thresholds
@@ -46,6 +46,10 @@ class TradeRequest(BaseModel):
         if self.side == "sell" and self.shares is None:
             raise ValueError("a sell needs a number of shares")
         return self
+
+
+class RoleChoice(BaseModel):
+    role: Literal["Compounder", "Growth", "Cyclical", "Value", "Steady", "Speculative"] | None
 
 
 STALE_AFTER = timedelta(days=7)
@@ -134,8 +138,27 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     scores_api, score_jobs = scoring.router(engine, market, source, load_rows, clock, venues)
     app.include_router(scores_api)
-    app.include_router(inputs.router(engine, lambda: scalable.holdings(load_rows()),
-                                     market.describe, clock, snapshot_quietly))
+    inputs_api, match_tickers = inputs.router(engine, lambda: scalable.holdings(load_rows()),
+                                              market.describe, clock, snapshot_quietly)
+    app.include_router(inputs_api)
+
+    @app.put("/roles/{ticker}")
+    def override_role(ticker: str, choice: RoleChoice) -> dict[str, str | None]:
+        """Set a stock's role by hand, or None to let the data decide again."""
+        books.set_override(engine, ticker.strip().upper(), choice.role)
+        snapshot_quietly()
+        return {"ticker": ticker.strip().upper(), "role": choice.role}
+
+    def update_roles() -> dict[str, Any]:
+        """Weekly, after fresh scores: move roles that the data has pointed elsewhere for
+        role_change_weeks scorings in a row."""
+        book, _ = current_book()
+        changed = books.save_roles(engine, book)
+        if changed:
+            mailer.send(Email("Portfolio roles changed", "\n".join(
+                [f"{t}: {c}" for t, c in sorted(changed.items())] + ["", FOOTER])))
+        snapshot_quietly()
+        return {"changed": changed}
 
     @app.post("/imports/scalable")
     def import_scalable(file: UploadFile) -> dict[str, Any]:
@@ -209,16 +232,21 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         for p in sorted(book.positions, key=lambda p: -(p.value or Decimal(0))):
             profile = book.profiles.get(p.ticker)
             sws = book.sws.get(p.ticker)
-            bucket = review.buckets[p.ticker]
+            role = review.roles[p.ticker]
+            sig = book.signals.get(p.ticker)
             positions.append({
                 "ticker": p.ticker, "name": p.name, "isins": [line.isin for line in p.lines],
                 "etf": p.etf, "value": _money(p.value), "weight": _percent(review.weights.get(p.ticker)),
                 "cost": _money(p.cost), "return_pct": _percent(p.return_pct),
-                "bucket": bucket, "scalable_tag": profile.scalable_tag if profile else None,
+                "role": role, "proposed_role": book.proposed.get(p.ticker),
+                "overridden": p.ticker in book.overridden,
+                "signal": None if sig is None else {
+                    "zone": sig.zone, "discount_pct": _percent(sig.discount_pct),
+                    "falling": sig.falling,
+                    "source": sws.source if sws else None},
                 "theme": profile.theme if profile else None, "sub": profile.sub if profile else None,
                 "country": profile.country if profile else None,
                 "status": review.status_of(p.ticker),
-                "bucket_source": sws.source if sws and bucket not in (None, "ETF") else None,
                 "sws_pulled_on": sws.pulled_on.isoformat() if sws and sws.source == "SWS" else None,
                 "stale": p.ticker in review.stale_sws,
             })
@@ -235,14 +263,12 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                        for s in ("BREACH", "WARN")},
             "findings": [_finding(f, known) for f in ranked],
             "positions": positions,
-            "allocation": [{"bucket": a.bucket, "label": LABELS.get(a.bucket, a.bucket),
+            "allocation": [{"role": a.role, "label": LABELS.get(a.role, a.role),
                             "value": _money(a.value), "pct": _percent(a.pct),
-                            "target_pct": _percent(a.target_pct), "drift": a.drift}
-                           for a in review.allocation],
+                            "min_pct": _percent(a.min_pct), "max_pct": _percent(a.max_pct),
+                            "drift": a.drift} for a in review.allocation],
             "themes": shares(review.themes), "subthemes": shares(review.subthemes),
             "countries": shares(review.countries),
-            "mismatches": [{"ticker": t, "computed": c, "tag": tag}
-                           for t, (c, tag) in sorted(review.mismatches.items())],
             "stale_sws": list(review.stale_sws),
             "lookthrough": {t: {k: _shares(w) for k, w in ws.items()}
                             for t, ws in sorted(book.lookthrough.items())},
@@ -299,7 +325,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "verdict": result.verdict, "side": trade.side, "ticker": ticker,
             "size": _shares(size), "fired": [_finding(f) for f in result.fired],
             "position_value": _money(result.position_value), "weight": _percent(result.weight),
-            "bucket": result.bucket, "bucket_label": LABELS.get(result.bucket or "", None),
+            "role": result.role, "role_label": LABELS.get(result.role or "", None),
+            "signal": result.signal, "falling": result.falling,
             "theme": result.theme, "theme_pct": _percent(result.theme_pct),
             "max_pass": None if result.max_pass is None else _shares(result.max_pass),
             "sale": sale, "priced_at": book.priced_at, "footer": FOOTER,
@@ -347,6 +374,10 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     def snapshot_job() -> dict[str, Any]:
         return snapshot()
 
-    app.state.jobs = {"refresh-market": refresh_market, "evening-check": evening_check,
-                      "live-check": live_check, "snapshot": snapshot_job, **score_jobs}
+    jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
+            "evening-check": evening_check, "live-check": live_check, "snapshot": snapshot_job,
+            "update-roles": update_roles, **score_jobs}
+    for name in ("match-tickers", "update-roles"):
+        app.add_api_route(f"/jobs/{name}", jobs[name], methods=["POST"])
+    app.state.jobs = jobs
     return app

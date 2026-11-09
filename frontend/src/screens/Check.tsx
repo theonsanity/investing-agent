@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type TradeCheck } from '../api'
+import { api, ZONE_LABELS, type TradeCheck } from '../api'
 import { eur, pct } from '../format'
 import { Findings } from './Today'
 
@@ -24,7 +24,8 @@ function Result({ r }: { r: TradeCheck }) {
         <div className="figures wide">
           <dl>
             <div><dt>{r.ticker} would be</dt><dd>{eur(r.position_value)}<span className="sub">{pct(r.weight)} of the portfolio</span></dd></div>
-            <div><dt>Bucket</dt><dd>{r.bucket_label ?? '–'}</dd></div>
+            <div><dt>Role</dt><dd>{r.role_label ?? '–'}</dd></div>
+            <div><dt>Valuation signal</dt><dd>{r.signal ? ZONE_LABELS[r.signal] : '–'}{r.falling ? <span className="sub neg">trend falling</span> : null}</dd></div>
             <div><dt>Theme</dt><dd>{r.theme ?? '–'}<span className="sub">{r.theme_pct ? `${pct(r.theme_pct)} of the portfolio` : 'not mapped'}</span></dd></div>
             <div>
               <dt>Largest {r.side === 'buy' ? 'buy' : 'sale'} that passes</dt>

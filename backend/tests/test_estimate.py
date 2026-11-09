@@ -4,8 +4,6 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from investing_agent.book import estimate, weekly_vol
-from investing_agent.buckets import classify
-from investing_agent.inputs import thresholds
 from investing_agent.market import Fundamentals
 
 AS_OF = date(2026, 11, 9)
@@ -34,13 +32,12 @@ def company(price: str, target: str | None, eps_growth: str | None,
                         eps_growth_next=Decimal(eps_growth) if eps_growth else None)
 
 
-def test_a_cheap_fast_grower_is_estimated_prime() -> None:
+def test_the_estimate_takes_the_analysts_target_and_forecast() -> None:
     found = estimate(company("60", "100", "0.30"), alternating("0.03"), AS_OF)
 
     assert found is not None
     assert (found.discount_pct, found.growth_pct, found.source) == (Decimal(40), Decimal(30), "Yahoo")
     assert found.profitable is True
-    assert classify(False, None, found, thresholds()) == "Prime"
 
 
 def test_no_estimate_without_a_target_or_a_forecast() -> None:

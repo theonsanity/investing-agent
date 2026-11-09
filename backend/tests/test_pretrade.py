@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from investing_agent.book import Trade
 from investing_agent.pretrade import check
+from investing_agent.roles import Signal
 
 from .october import AS_OF, october
 
@@ -27,9 +28,9 @@ def test_buying_meli_passes_and_says_how_far_it_could_go() -> None:
     result = check(october(), "buy", "MELI", Decimal(600))
 
     assert (result.verdict, result.fired) == ("PASS", ())
-    assert result.position_value == 1200 and result.bucket == "GrowthCompounder"
-    # Growth Compounder at 4% volatility: €1,200 + 25% = €1,500, so €900 more.
-    assert result.max_pass == 900
+    assert result.position_value == 1200 and result.role == "Growth"
+    # Growth at 4% volatility: €1,500 + 25% = €1,875, so €1,270 more in steps of €10.
+    assert result.max_pass == 1270
 
 
 def test_buying_a_sell_rated_name_is_blocked() -> None:
@@ -61,21 +62,30 @@ def test_a_second_tranche_waits_for_earnings() -> None:
     assert "after its next earnings report (2026-11-05)" in r11.message
 
 
-def test_adding_below_cost_needs_fresh_sws() -> None:
+def test_no_averaging_down_a_speculative_stock() -> None:
     book = october()
-    meli = book.position("MELI")
-    assert meli is not None
     under = replace(book, positions=tuple(replace(p, cost=Decimal(900)) if p.ticker == "MELI"
                                           else p for p in book.positions))
-    assert check(under, "buy", "MELI", Decimal(100)).verdict == "PASS"
+    assert check(under, "buy", "MELI", Decimal(100)).verdict == "PASS"  # Growth may average down
 
-    old = replace(under, sws={**under.sws, "MELI": replace(
-        under.sws["MELI"], pulled_on=AS_OF - timedelta(days=60))})
-    result = check(old, "buy", "MELI", Decimal(100))
+    spec = replace(under, roles={**under.roles, "MELI": "Speculative"})
+    result = check(spec, "buy", "MELI", Decimal(100))
     assert result.verdict == "BLOCK" and ("R11", "BREACH") in rules(result)
 
 
-def test_the_drawdown_brake_allows_only_etfs_and_deep_value() -> None:
+def test_the_valuation_signal_warns_on_expensive_or_falling() -> None:
+    book = october()
+    expensive = replace(book, signals={**book.signals, "MELI": Signal("expensive", Decimal(-12),
+                                                                      False)})
+    falling = replace(book, signals={**book.signals, "MELI": Signal("buy_zone", Decimal(25), True)})
+
+    first = check(expensive, "buy", "MELI", Decimal(100))
+    assert first.verdict == "WARN" and "12% over" in first.fired[0].message
+    second = check(falling, "buy", "MELI", Decimal(100))
+    assert second.verdict == "WARN" and "trend is down" in second.fired[0].message
+
+
+def test_the_drawdown_brake_allows_only_etfs_and_compounders() -> None:
     braked = october(drawdown=Decimal(-16))
 
     assert check(braked, "buy", "MELI", Decimal(100)).verdict == "BLOCK"

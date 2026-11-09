@@ -12,8 +12,8 @@ from decimal import ROUND_DOWN, Decimal
 from typing import Literal
 
 from investing_agent.book import Book, Line, Position, Trade
-from investing_agent.buckets import LABELS, classify
-from investing_agent.inputs import Bucket, Thresholds, thresholds
+from investing_agent.roles import LABELS
+from investing_agent.inputs import Role, Thresholds, thresholds
 from investing_agent.rules import (SELL_RATINGS, SEVERITY, Finding, Review, eur, evaluate)
 
 Verdict = Literal["PASS", "WARN", "BLOCK"]
@@ -29,7 +29,9 @@ class Check:
     fired: tuple[Finding, ...]
     position_value: Decimal  # after the trade, EUR
     weight: Decimal  # % of the portfolio after the trade
-    bucket: Bucket | None
+    role: Role | None
+    signal: str | None  # buy_zone, fair, expensive, unknown; None for ETFs
+    falling: bool
     theme: str | None
     theme_pct: Decimal | None
     max_pass: Decimal | None  # largest buy (EUR) or sale (shares) that would PASS
@@ -103,26 +105,25 @@ def _trade_rules(book: Book, before: Review, side: Side, ticker: str, size: Deci
                              f"Sold all {ticker} on {max(exits)}, under {limits.cooloff_days} "
                              f"days ago: write down what changed before buying back"))
     etf = held.etf if held else ticker in book.lookthrough
-    bucket = classify(etf, book.profiles.get(ticker),
-                      book.sws.get(ticker), limits)
+    role = "ETF" if etf else book.role(ticker)
     stocks = sum(1 for p in book.positions if not p.etf)
-    if held is None and bucket != "ETF" and stocks >= limits.max_stocks:
+    if held is None and role != "ETF" and stocks >= limits.max_stocks:
         found.append(Finding("R4", "WARN", ticker,
                              f"{stocks} single stocks already (max {limits.max_stocks}): pair "
                              f"this buy with a sale of another stock", Decimal(stocks + 1),
                              Decimal(limits.max_stocks), "count"))
-    if bucket != "ETF":
-        if bucket is None:
+    if role != "ETF":
+        if role is None:
             found.append(Finding("R11", "WARN", ticker,
-                                 f"No SWS numbers (or Yahoo estimate) for {ticker}: its bucket "
-                                 f"and tranche size are unknown"))
+                                 f"No company data to give {ticker} a role: its tranche size "
+                                 f"is unknown"))
         elif held is None:
-            largest = limits.buckets[bucket].max_eur
+            largest = limits.roles[role].max_eur
             if largest is not None and size > largest * limits.tranche_fraction:
                 first = largest * limits.tranche_fraction
                 found.append(Finding("R11", "WARN", ticker,
                                      f"New position: first tranche ≤ {eur(first)} (⅓ of the "
-                                     f"{LABELS[bucket]} max {eur(largest)})", size, first, "EUR"))
+                                     f"{LABELS[role]} max {eur(largest)})", size, first, "EUR"))
         else:
             opened = max((t.on for t in mine if t.side == "sell" and t.emptied), default=None)
             buys = [t.on for t in mine if t.side == "buy" and (opened is None or t.on > opened)]
@@ -135,17 +136,22 @@ def _trade_rules(book: Book, before: Review, side: Side, ticker: str, size: Deci
                                          f"Second tranche of {ticker} only after its next "
                                          f"earnings report{when}"))
             value = held.value
-            if value is not None and held.cost is not None and value < held.cost:
-                sws = book.sws.get(ticker)
-                tag = book.profiles[ticker].scalable_tag if ticker in book.profiles else None
-                fresh = sws is not None and (today - sws.pulled_on).days <= limits.sws_stale_days
-                if not fresh or (tag is not None and bucket != tag):
-                    found.append(Finding("R11", "BREACH", ticker,
-                                         f"{ticker} is below cost: adding needs SWS numbers "
-                                         f"from the last {limits.sws_stale_days} days that "
-                                         f"still fit its bucket"))
-    if before.brake_since is not None and bucket not in limits.drawdown_brake.allowed_buckets:
-        allowed = ", ".join(LABELS[b] for b in limits.drawdown_brake.allowed_buckets)
+            if (value is not None and held.cost is not None and value < held.cost
+                    and role == "Speculative"):
+                found.append(Finding("R11", "BREACH", ticker,
+                                     f"{ticker} is Speculative and below cost: no averaging down"))
+        sig = book.signals.get(ticker)
+        if sig is not None and sig.zone == "expensive":
+            found.append(Finding("R11", "WARN", ticker,
+                                 f"Valuation signal: {ticker} trades above fair value "
+                                 f"({abs(sig.discount_pct or 0):.0f}% over): wait for a better "
+                                 f"price"))
+        if sig is not None and sig.falling:
+            found.append(Finding("R11", "WARN", ticker,
+                                 f"Valuation signal: {ticker}'s trend is down: wait for it to "
+                                 f"turn before adding"))
+    if before.brake_since is not None and role not in limits.drawdown_brake.allowed_roles:
+        allowed = ", ".join(LABELS[b] for b in limits.drawdown_brake.allowed_roles)
         found.append(Finding("R12", "BREACH", ticker,
                              f"Drawdown brake is on: new money only into {allowed}"))
     return found
@@ -210,5 +216,7 @@ def check(book: Book, side: Side, ticker: str, size: Decimal,
     profile = book.profiles.get(ticker)
     theme = profile.theme if profile else None
     return Check(_verdict(fired), tuple(fired), value, after.weights.get(ticker, Decimal(0)),
-                 after.buckets.get(ticker) if position else before.buckets.get(ticker), theme,
+                 book.role(ticker) or ("ETF" if ticker in book.lookthrough else None),
+                 sig.zone if (sig := book.signals.get(ticker)) else None,
+                 bool(sig and sig.falling), theme,
                  after.themes.get(theme) if theme else None, largest, after)
