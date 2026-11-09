@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { api, type Finding, type Review, type Share } from '../api'
 import { eur, pct, tone } from '../format'
 import { State } from '../State'
@@ -29,7 +30,7 @@ export function Findings({ items, empty }: { items: Finding[]; empty: string }) 
       <tbody>
         {items.map((f) => (
           <tr key={`${f.rule}:${f.subject}`}>
-            <td className="nowrap"><span title={f.status}>{ICON[f.status]}</span> {f.rule} <span className="muted">{f.name}</span></td>
+            <td className="nowrap"><span title={f.status}>{ICON[f.status]}</span> <a href={`#rules/${f.rule}`} title="What this rule means">{f.rule}</a> <span className="muted">{f.name}</span></td>
             <td className="nowrap">{f.subject}{f.new ? <> <span className="tag">New</span></> : null}</td>
             <td className={`num ${f.status === 'BREACH' ? 'neg' : ''}`}>{measured(f)}</td>
             <td className="num muted">{threshold(f)}</td>
@@ -74,10 +75,19 @@ function Exposure({ title, rows, warn, breach, note }: {
   )
 }
 
+const ruleFromHash = () => (window.location.hash.slice(1).split('/')[1] ?? '').toUpperCase()
+
 function Body({ data }: { data: Review }) {
   const performance = useLoad(api.performance)
-  const breaches = data.findings.filter((f) => f.status === 'BREACH')
-  const warnings = data.findings.filter((f) => f.status === 'WARN')
+  const [rule, setRule] = useState(ruleFromHash)
+  useEffect(() => {
+    const onHash = () => setRule(ruleFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const shown = rule ? data.findings.filter((f) => f.rule === rule) : data.findings
+  const breaches = shown.filter((f) => f.status === 'BREACH')
+  const warnings = shown.filter((f) => f.status === 'WARN')
   const t = (key: string) => {
     const caps: Record<string, [number, number]> = { theme: [30, 35], sub: [12, 15], country: [10, 12] }
     return caps[key]
@@ -117,6 +127,11 @@ function Body({ data }: { data: Review }) {
         </aside>
       </article>
 
+      {rule ? (
+        <p className="filter-note">
+          Showing rule <strong>{rule}</strong> only. <a href={`#rules/${rule}`}>What it means</a> · <a href="#today">Show all rules</a>
+        </p>
+      ) : null}
       <section>
         <div className="section-head"><h2>🔴 Breaches</h2><span className="count">{breaches.length}</span></div>
         <Findings items={breaches} empty="No rule is broken." />

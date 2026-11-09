@@ -64,6 +64,24 @@ export type ImportResult = {
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
 }
 
+export type Axes = { value: number; growth: number; past: number; health: number; dividends: number }
+export type ScoreCheck = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
+export type Scored = {
+  isin: string; name: string; sector: string | null; held: boolean; axes: Axes
+  total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
+  trend: 'up' | 'down' | 'sideways' | null; flags: string[]
+}
+export type Screened = {
+  isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
+  total: number; gate: Scored['gate']; trend: Scored['trend']; axes: Axes | null; scored_on: string
+  held: boolean; watched: boolean
+}
+export type Report = Scored & { checks: ScoreCheck[] }
+export type Rule = {
+  rule: string; name: string; explanation: string; status: Status
+  breaches: number; warnings: number; trade_only: boolean
+}
+
 export class ApiError extends Error {}
 export class SignedOut extends ApiError {}
 
@@ -101,6 +119,13 @@ const file = (f: File): RequestInit => {
 const at = (ticker: string) => encodeURIComponent(ticker)
 
 export const api = {
+  rules: () => request<Rule[]>('/rules'),
+  scores: () => request<Scored[]>('/scores'),
+  analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
+  watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
+  unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
+  screener: () => request<Screened[]>('/screener?limit=1000'),
+  candidates: () => request<Screened[]>('/candidates'),
   review: () => request<Review>('/review'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),

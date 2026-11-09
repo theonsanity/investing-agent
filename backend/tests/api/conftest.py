@@ -92,6 +92,16 @@ class FakeMarket:
         return self.headlines.get(isin, [])
 
 
+class FakeVenues:
+    """The ISINs tradable on Scalable's venues, set by each test."""
+
+    def __init__(self) -> None:
+        self.isins: set[str] | None = set()
+
+    def tradable(self) -> set[str] | None:
+        return self.isins
+
+
 class Outbox:
     """Records emails instead of sending them."""
 
@@ -126,16 +136,21 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
+def venues() -> FakeVenues:
+    return FakeVenues()
+
+
+@pytest.fixture
 def blobs() -> MemoryBlobs:
     return MemoryBlobs()
 
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           blobs: MemoryBlobs) -> TestClient:
+           blobs: MemoryBlobs, venues: FakeVenues) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market, outbox, clock, blobs=blobs))
+    return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

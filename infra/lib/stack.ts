@@ -123,6 +123,12 @@ export class InvestingAgentStack extends Stack {
     run('LiveCheck', { ...berlin, minute: '*/5', hour: '9-21', weekDay: 'MON-FRI' }, ['live-check'])
     // After the US close: closing prices, all 12 rules, what changed, tomorrow's snapshot.
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'evening-check'])
+    // Scores: the tradable list on a weekday evening (gettex keeps its files for a day, so
+    // none exist at weekends), Saturday-night batches of 13 minutes that classify, check market
+    // caps and score the whole universe, then fresh fundamentals for holdings and watchlist.
+    run('UniverseList', { ...berlin, minute: '30', hour: '21', weekDay: 'TUE' }, ['universe-list'])
+    run('UniverseBatches', { ...berlin, minute: '*/15', hour: '0-6', weekDay: 'SAT' }, ['universe'])
+    run('WeeklyScores', { ...berlin, minute: '0', hour: '8', weekDay: 'SAT' }, ['refresh-fundamentals'])
 
     // Web hosting: private bucket behind CloudFront; /api/* goes to the HTTP API.
     const site = new s3.Bucket(this, 'Site', {

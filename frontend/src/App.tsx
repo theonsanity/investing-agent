@@ -7,10 +7,16 @@ import Today from './screens/Today'
 import Holdings from './screens/Holdings'
 import Check from './screens/Check'
 import Inputs from './screens/Inputs'
+import Rules from './screens/Rules'
+import Analyze from './screens/Analyze'
+import Ideas from './screens/Ideas'
 
 const SCREENS = {
   today: { label: 'Today', render: () => <Today /> },
+  rules: { label: 'Rules', render: () => <Rules /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
+  analyze: { label: 'Scores', render: () => <Analyze /> },
+  ideas: { label: 'Ideas', render: () => <Ideas /> },
   check: { label: 'Check a trade', render: () => <Check /> },
   inputs: { label: 'Inputs', render: () => <Inputs /> },
 } as const

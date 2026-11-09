@@ -30,3 +30,7 @@ export const shortDateTime = (iso: string) =>
 
 export const daysAgo = (iso: string) =>
   Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000)
+
+export const AXIS_LABELS = {
+  value: 'Value', growth: 'Growth', past: 'Past performance', health: 'Health', dividends: 'Dividends',
+} as const

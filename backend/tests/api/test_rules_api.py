@@ -155,3 +155,28 @@ def test_findings_already_emailed_are_not_new(portfolio: TestClient) -> None:
     portfolio.post("/jobs/evening-check")
 
     assert all(f["new"] is False for f in portfolio.get("/review").json()["findings"])
+
+
+def test_screens_use_the_live_quotes_until_the_close_arrives(
+        portfolio: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    portfolio.post("/jobs/evening-check")  # writes the snapshot the live check needs
+    clock.now = datetime(2026, 10, 12, 15, 40)
+    market.live = {NVIDIA: Decimal(100), MICRON: Decimal(120), WORLD: Decimal(101)}
+    portfolio.post("/jobs/live-check")
+
+    review = portfolio.get("/review").json()
+    assert review["total"] == "10280.00"  # 1,000 + 1,200 + 8,080, no upload needed
+    assert review["priced_at"].startswith("live quotes at 15:40 Berlin")
+
+    clock.now = datetime(2026, 10, 13, 9, 0)  # yesterday's quotes are not used
+    assert portfolio.get("/review").json()["total"] == "10000.00"
+
+
+def test_the_rules_list_explains_each_rule_with_its_findings(portfolio: TestClient) -> None:
+    rules = {r["rule"]: r for r in portfolio.get("/rules").json()}
+
+    assert list(rules) == [f"R{n}" for n in range(1, 13)]
+    assert (rules["R2"]["status"], rules["R2"]["breaches"], rules["R2"]["warnings"]) == (
+        "BREACH", 1, 1)
+    assert "Over 10%: trim back to 8%" in rules["R2"]["explanation"]
+    assert rules["R9"]["status"] == "OK"

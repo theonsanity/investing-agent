@@ -1,6 +1,6 @@
 # Investing Agent
 
-A personal portfolio rules agent for one private investor in Germany using Scalable Capital. It checks the portfolio against 12 fixed rules for sizing, concentration, selling discipline and drawdown, checks a trade before you place it, and emails you as soon as a price move breaks a rule.
+A personal portfolio rules agent for one private investor in Germany using Scalable Capital. It checks the portfolio against 12 fixed rules for sizing, concentration, selling discipline and drawdown, checks a trade before you place it, and emails you as soon as a price move breaks a rule. It also scores your stocks, your watchlist and the whole market on five categories, and suggests the best-scoring stocks you don't own yet.
 
 It only advises. It never trades. "Block" means "don't place this trade", but the app cannot stop you in Scalable.
 
@@ -12,7 +12,9 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 2. **Map your positions.** On **Inputs**, press **Match tickers**. It names each holding by its ticker and loads the starting theme map. Fill in the ticker or theme for anything it lists as missing.
 3. **Enter your SWS numbers and ratings.** On **Inputs**, add Simply Wall St discount, growth and weekly volatility (one by one or as a CSV), and a rating per stock. A rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
 4. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
-5. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
+5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
+6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend). **Ideas** lists suggestions and the whole market by score.
+7. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
 
 ## The 12 rules
 
@@ -37,6 +39,10 @@ All times are Berlin time, Monday to Friday. These are the only emails the app s
 
 - **Every 5 minutes, 09:00–22:00:** a live check with Yahoo quotes on the rules prices can break (R1, R2, R5–R8, R12). You get an email as soon as one breaks or gets worse. Each rule and stock emails at most once until it clears. US prices are near real time; some European quotes lag up to about 15 minutes. This check never wakes the database.
 - **22:30:** closing prices, all 12 rules, and an email with anything new and anything that cleared.
+
+Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
+
+Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night, and your holdings' and watchlist's fundamentals on Saturday at 08:00.
 
 Prices are daily closes in euros from Yahoo Finance, so totals can differ from Scalable's live prices. US companies use their US listing, converted at the ECB rate. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
 

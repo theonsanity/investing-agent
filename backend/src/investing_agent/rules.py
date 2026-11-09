@@ -89,6 +89,52 @@ class Review:
         return worst
 
 
+def explain(t: Thresholds) -> dict[str, str]:
+    """Each rule in plain words, with today's thresholds from rules.yaml."""
+    b, v = t.buckets, t.volatility_multipliers
+    review = t.thesis_review
+    allowed = " and ".join(LABELS[x] for x in t.drawdown_brake.allowed_buckets)
+    return {
+        "R1": f"Each bucket has a maximum position size (Prime €{b['Prime'].max_eur:,.0f}, Growth "
+              f"Compounder €{b['GrowthCompounder'].max_eur:,.0f}, Core Hold "
+              f"€{b['CoreHold'].max_eur:,.0f}). Jumpy stocks get less: up to {v[0].max_weekly_vol}% "
+              f"weekly volatility the full size, up to {v[1].max_weekly_vol}% {v[1].mult:.0%}, "
+              f"above that {v[-1].mult:.0%}. A warning when a position is more than "
+              f"{t.vol_tolerance_pct}% over its size.",
+        "R2": f"No single stock should be too big. Over {t.single_name.warn_pct}% of the "
+              f"portfolio: no new money. Over {t.single_name.breach_pct}%: trim back to "
+              f"{t.single_name.trim_to_pct}%. NVIDIA's share and CDR count together.",
+        "R3": f"A stock under €{t.min_position_eur:,.0f} is too small to matter: build it up or "
+              f"sell it within {t.min_position_grace_days} days. Speculative stocks and ETFs are "
+              f"exempt.",
+        "R4": f"At most {t.max_stocks} single stocks. Above that, buying a new stock means "
+              f"selling another first.",
+        "R5": f"No theme (for example ai_infra) over {t.theme_cap.breach_pct}% of the portfolio; "
+              f"a warning from {t.theme_cap.warn_pct}%. ETFs count by their look-through weights.",
+        "R6": f"No sub-theme (for example memory) over {t.subtheme_cap.breach_pct}%; a warning "
+              f"from {t.subtheme_cap.warn_pct}%.",
+        "R7": f"No single country outside the US over {t.country_cap.breach_pct}%; a warning from "
+              f"{t.country_cap.warn_pct}%.",
+        "R8": f"When a stock is {abs(review.review_pct)}% below what you paid, write a thesis "
+              f"review (a rating note) within {review.review_days} days. At "
+              f"{abs(review.exit_pct)}% down without a note from the last "
+              f"{review.note_max_age_days} days, exit unless fresh SWS numbers make the case. "
+              f"Speculative stocks exit at {abs(review.spec_exit_pct)}% down.",
+        "R9": "Never buy a stock you rated Sell, Strong Sell or Avoid. Past buys are checked "
+              "against the rating you had that day.",
+        "R10": f"Wait {t.cooloff_days} days: no selling within {t.cooloff_days} days of a buy, "
+               f"and no buying back within {t.cooloff_days} days of selling out, unless you "
+               f"write down what broke the thesis.",
+        "R11": f"Build a new position in thirds: the first buy at most "
+               f"{t.tranche_fraction:.0%} of its bucket's maximum, the second only after an "
+               f"earnings report. Adding to a stock below cost needs SWS numbers from the last "
+               f"{t.sws_stale_days} days that still fit its bucket.",
+        "R12": f"If the portfolio falls {abs(t.drawdown_brake.trigger_pct)}% below its peak, new "
+               f"money goes only into {allowed} until it is back within "
+               f"{abs(t.drawdown_brake.release_pct)}% of the peak.",
+    }
+
+
 def eur(value: Decimal) -> str:
     return f"€{value:,.0f}"
 

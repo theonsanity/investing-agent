@@ -15,6 +15,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -26,6 +27,7 @@ from investing_agent.rules import FOOTER, PRICE_RULES, RULE_NAMES, SEVERITY, Fin
 
 SNAPSHOT = "snapshot.json"
 ALERTS = "alerts.json"
+QUOTES = "quotes.json"  # the latest live quotes, for the screens between closes
 ICON = {"BREACH": "🔴", "WARN": "🟡", "OK": "🟢"}
 
 
@@ -111,6 +113,16 @@ def email(new: list[Finding], cleared: list[str], priced_at: str | None) -> Emai
     return Email(f"Portfolio rules: {', '.join(parts)}", "\n".join(body))
 
 
+def latest_quotes(blobs: Blobs) -> tuple[datetime, dict[str, Decimal]] | None:
+    """When the last live check ran (Berlin time) and the EUR prices it saw."""
+    data = blobs.get(QUOTES)
+    if not data:
+        return None
+    found = json.loads(data)
+    return (datetime.fromisoformat(found["at"]),
+            {isin: Decimal(price) for isin, price in found["prices"].items()})
+
+
 def write_snapshot(blobs: Blobs, book: books.Book) -> None:
     blobs.put(SNAPSHOT, books.to_json(book))
 
@@ -127,6 +139,8 @@ def live_check(blobs: Blobs, market: MarketData, mailer: EmailSender,
     if not prices:
         return {"checked": False, "reason": "no live prices"}
     now = clock()
+    blobs.put(QUOTES, json.dumps({"at": now.isoformat(timespec="minutes"),
+                                  "prices": {i: str(p) for i, p in prices.items()}}).encode())
     review = evaluate(book.repriced(prices, f"live quotes at {now:%H:%M} Berlin, "
                                             f"may lag up to 15 minutes"))
     state = alert_state(blobs)

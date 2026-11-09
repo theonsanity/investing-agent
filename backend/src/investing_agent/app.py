@@ -14,13 +14,15 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import benchmark, inputs, live, pretrade, scalable, tax
+from investing_agent import benchmark, inputs, live, pretrade, scalable, scoring, tax, universe
 from investing_agent import book as books
 from investing_agent.buckets import LABELS
 from investing_agent.mail import EmailSender, LogSender
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
-from investing_agent.rules import FOOTER, RULE_NAMES, SEVERITY, Finding, Review, evaluate
+from investing_agent.inputs import thresholds
+from investing_agent.rules import (FOOTER, RULE_NAMES, SEVERITY, Finding, Review, evaluate,
+                                    explain)
 from investing_agent.store import broker_rows, settings, uploads
 
 log = logging.getLogger(__name__)
@@ -78,10 +80,12 @@ def _finding(f: Finding, known: dict[str, str] | None = None) -> dict[str, Any]:
 def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogSender(),
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
-               blobs: live.Blobs | None = None) -> FastAPI:
+               blobs: live.Blobs | None = None,
+               venues: universe.Venues | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to refresh prices and the snapshot in the
-    background. `blobs` keeps the live check's snapshot and alert state."""
+    background. `blobs` keeps the live check's snapshot, alert state and latest quotes.
+    `venues` lists what is tradable on Scalable, for the screener's universe."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
     store = blobs if blobs is not None else live.MemoryBlobs()
@@ -98,8 +102,20 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return Settings.model_validate({k: v for k, v in stored.items() if k in Settings.model_fields})
 
     def current_book() -> tuple[books.Book, list[scalable.BrokerRow]]:
+        """The book at the latest prices: today's live quotes (from the 5-minute live check)
+        for anything without a close yet today, otherwise the last close."""
         rows = load_rows()
-        return books.load(engine, market, rows, clock().date()), rows
+        today = clock().date()
+        book = books.load(engine, market, rows, today)
+        quotes = live.latest_quotes(store)
+        if quotes is not None and quotes[0].date() == today:
+            at, prices = quotes
+            fresh = {isin: price for isin, price in prices.items()
+                     if not market.daily_closes(isin, today, today)}
+            if fresh:
+                book = book.repriced(fresh, f"live quotes at {at:%H:%M} Berlin (closes for "
+                                            f"anything without one)")
+        return book, rows
 
     def snapshot() -> dict[str, Any]:
         """Rewrite the live check's snapshot from the current data, without emailing."""
@@ -116,6 +132,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         except Exception:  # noqa: BLE001 - an input was saved; the evening run retries
             log.exception("Snapshot after an input change failed")
 
+    scores_api, score_jobs = scoring.router(engine, market, source, load_rows, clock, venues)
+    app.include_router(scores_api)
     app.include_router(inputs.router(engine, lambda: scalable.holdings(load_rows()),
                                      market.describe, clock, snapshot_quietly))
 
@@ -230,6 +248,23 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             "footer": FOOTER,
         }
 
+    @app.get("/rules")
+    def get_rules() -> list[dict[str, Any]]:
+        """The 12 rules in plain words, each with how many findings it has right now."""
+        book, _ = current_book()
+        findings = evaluate(book).findings
+        texts = explain(thresholds())
+        result = []
+        for rule, name in RULE_NAMES.items():
+            mine = [f for f in findings if f.rule == rule]
+            breaches = sum(1 for f in mine if f.status == "BREACH")
+            warnings = sum(1 for f in mine if f.status == "WARN")
+            result.append({"rule": rule, "name": name, "explanation": texts[rule],
+                           "status": "BREACH" if breaches else "WARN" if warnings else "OK",
+                           "breaches": breaches, "warnings": warnings,
+                           "trade_only": rule == "R11"})
+        return result
+
     @app.get("/review")
     def get_review() -> dict[str, Any]:
         book, _ = current_book()
@@ -312,5 +347,5 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return snapshot()
 
     app.state.jobs = {"refresh-market": refresh_market, "evening-check": evening_check,
-                      "live-check": live_check, "snapshot": snapshot_job}
+                      "live-check": live_check, "snapshot": snapshot_job, **score_jobs}
     return app
