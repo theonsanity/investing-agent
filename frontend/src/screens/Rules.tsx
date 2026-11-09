@@ -36,6 +36,10 @@ export default function Rules() {
         What each rule asks and where your portfolio stands. Open a rule's findings to see every position, theme or
         trade it flags. Rules R9–R11 are also checked on each trade in Check a trade.
       </p>
+      <p className="note legend">
+        🟢 the rule holds · 🟡 it has warnings (close to its line, or data missing) · 🔴 it has breaches (the rule asks
+        you to act). The numbers in each explanation are today's thresholds; they change only when rules.yaml does.
+      </p>
       <State of={rules} what="the rules">
         {(rows) => <div className="rule-grid">{rows.map((r) => <Card key={r.rule} r={r} picked={r.rule === picked} />)}</div>}
       </State>

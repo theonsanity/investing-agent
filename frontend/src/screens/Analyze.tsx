@@ -119,6 +119,18 @@ export default function Analyze() {
           <h2>Your stocks and watchlist by score</h2>
           <span className="count">quality gate: 12 of 30, and health 2 of 6</span>
         </div>
+        <p className="note">
+          Each category scores 0–6 from Yahoo company data, one point per check passed: <strong>value</strong> (P/E
+          against its history and sector, price to cash flow, PEG, EV/EBITDA, the analysts' target),
+          <strong>growth</strong> (forecast and 3-year growth of revenue and earnings, widening margins),
+          <strong>past</strong> (rising earnings, returns on equity and capital, years in profit, margins, cash flow),
+          <strong>health</strong> (debt against earnings, current ratio, interest cover, falling debt, dilution) and
+          <strong>dividends</strong>.
+          Score is the total out of 30; a stock below 12, or below 2 for health, fails the quality gate (shown red) and
+          becomes ⚡ Speculative. Trend compares the price with its 50- and 200-day averages. "Buy when it turns" marks
+          a strong stock whose trend is still down. Role is the one in force for your holdings; "if bought" is what the
+          data would give a watchlist stock. Click a stock for every check behind its score.
+        </p>
         <State of={scores} what="scores">
           {(rows) => (
             <table>

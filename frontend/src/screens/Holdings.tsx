@@ -52,6 +52,12 @@ function SignalCell({ p }: { p: ReviewPosition }) {
   )
 }
 
+function reasons(data: Review, ticker: string): string {
+  const mine = data.findings.filter((f) => f.subject === ticker)
+  if (!mine.length) return 'No rule flags this position'
+  return mine.map((f) => `${f.status === 'BREACH' ? 'Breach' : 'Warning'} ${f.rule} ${f.name}: ${f.message}`).join('\n')
+}
+
 function Table({ data, reload }: { data: Review; reload: () => void }) {
   const [sort, setSort] = useState<{ by: Column; desc: boolean }>({ by: 'value', desc: true })
   const rows = useMemo(() => {
@@ -80,7 +86,9 @@ function Table({ data, reload }: { data: Review; reload: () => void }) {
       <tbody>
         {rows.map((p) => (
           <tr key={p.ticker}>
-            <td title={p.status}>{STATUS[p.status]}</td>
+            <td title={reasons(data, p.ticker)}>
+              {p.status === 'OK' ? STATUS.OK : <a href="#today" className="plain">{STATUS[p.status]}</a>}
+            </td>
             <td>
               <strong>{p.ticker}</strong> <span className="muted">{p.name !== p.ticker ? p.name : ''}</span>
               {p.isins.length > 1 ? <span className="isin">{p.isins.length} listings</span> : null}
@@ -113,6 +121,13 @@ export default function Holdings() {
             position's largest size and only changes after 4 weekly scorings agree. Pick a role to set it yourself.
             The <strong>valuation signal</strong> says whether now is a time to add: the discount to fair value (your SWS
             numbers, else the analysts' target, marked est.) and whether the price trend is falling.
+          </p>
+          <p className="note legend">
+            The circle is the position's rule status: 🟢 no rule flags it · 🟡 a warning (allowed, but no new money for
+            now) · 🔴 a breach (the rule asks you to act). Hover a circle for the reason, or open Today for all of them.
+            It counts rules about the stock itself (size, cost, trades); theme and country caps show on Today.
+            <br />"Against cost" is today's value against what you paid on average, fees included. "est." means the
+            number comes from Yahoo, not your own SWS numbers.
           </p>
           <Table data={data} reload={review.reload} />
         </section>

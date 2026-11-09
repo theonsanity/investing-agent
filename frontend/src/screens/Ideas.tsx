@@ -80,7 +80,7 @@ export default function Ideas() {
         <h2>Ideas from the whole market</h2>
         <span className="count">{all.length ? `${shown.length} of ${all.length} scored stocks` : ''}</span>
       </div>
-      <p className="note">Every stock of €1 billion or more you can trade on Scalable (gettex and Xetra), scored each Saturday with the same 30 points and trend as your holdings. Open one for the full report; Watch adds it to your watchlist on Scores.</p>
+      <p className="note">Every stock of €1 billion or more you can trade on Scalable (gettex and Xetra), scored each Saturday with the same 30 points and trend as your holdings. Open one for the full report; Watch adds it to your watchlist on Scores. The five columns are the score's categories (0–6 each, explained on Scores); the market cap is the company's size in euros.</p>
       <div className="form-row" style={{ marginBottom: 16 }}>
         <label className="field">Quality gate
           <select value={filter.gate} onChange={(e) => set({ gate: e.target.value })}>

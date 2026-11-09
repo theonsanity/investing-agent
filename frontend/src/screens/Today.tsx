@@ -113,8 +113,8 @@ function Body({ data }: { data: Review }) {
         </div>
         <aside className="figures">
           <dl>
-            <div><dt>Portfolio</dt><dd>{eur(data.total)}</dd></div>
-            <div><dt>Below its peak</dt><dd className={tone(data.drawdown)}>{pct(data.drawdown)}</dd></div>
+            <div><dt>Portfolio</dt><dd>{eur(data.total)}<span className="sub">shares × latest price, cash not counted</span></dd></div>
+            <div><dt>Below its peak</dt><dd className={tone(data.drawdown)}>{pct(data.drawdown)}<span className="sub">performance only, deposits don't count; brake at −15%</span></dd></div>
             <div>
               <dt>Against the MSCI World ETF</dt>
               <dd className={gap == null ? 'muted' : gap < 0 ? 'neg' : 'pos'}>
@@ -134,15 +134,22 @@ function Body({ data }: { data: Review }) {
       ) : null}
       <section>
         <div className="section-head"><h2>🔴 Breaches</h2><span className="count">{breaches.length}</span></div>
+        <p className="note">
+          A rule is broken. "What to do" says what the rule asks; nothing new goes into it until it's fixed.
+          "Measured" is today's number and "Line" the threshold it crossed. "New" means you haven't had an email about
+          it yet. Click a rule ID to read what the rule means.
+        </p>
         <Findings items={breaches} empty="No rule is broken." />
       </section>
       <section>
         <div className="section-head"><h2>🟡 Warnings</h2><span className="count">{warnings.length}</span></div>
+        <p className="note">Close to a line, or a past trade that broke your discipline, or data the rule needs is missing. Allowed, but don't add more money to it for now.</p>
         <Findings items={warnings} empty="Nothing to watch." />
       </section>
 
       <section>
         <div className="section-head"><h2>Allocation by role</h2><span className="count">outside its range flagged</span></div>
+        <p className="note">How the portfolio splits across roles (each stock's role is on Holdings) against the range each role should have. "Under" means room to add there; "Over" means new money should go elsewhere. Unclassified are stocks without enough company data for a role.</p>
         <table>
           <thead><tr><th>Role</th><th className="num">Value</th><th className="num">Share</th><th className="num">Range</th><th /></tr></thead>
           <tbody>
@@ -162,6 +169,7 @@ function Body({ data }: { data: Review }) {
 
       <section>
         <div className="section-head"><h2>Exposure</h2><span className="count">dashed line: the cap</span></div>
+        <p className="note">How much of the portfolio sits in one theme, sub-theme or country, because these tend to fall together. A black bar is fine, yellow is near the cap (warning), red is over it (breach).</p>
         <div className="cols-3">
           <Exposure title="Themes (R5)" rows={data.themes} warn={t('theme')[0]} breach={t('theme')[1]} note="ETFs count by their look-through weights." />
           <Exposure title="Sub-themes (R6)" rows={data.subthemes} warn={t('sub')[0]} breach={t('sub')[1]} />

@@ -21,6 +21,11 @@ function Result({ r }: { r: TradeCheck }) {
       </article>
       <section>
         <div className="section-head"><h2>After the trade</h2><span className="count">{r.priced_at}</span></div>
+        <p className="note">
+          The portfolio as it would be after this trade. "Largest that passes" is the biggest size with no warning or
+          breach; "none" means even a small one fires a rule. The role sets the position's largest size; the valuation
+          signal says whether the price is a good one to add at.
+        </p>
         <div className="figures wide">
           <dl>
             <div><dt>{r.ticker} would be</dt><dd>{eur(r.position_value)}<span className="sub">{pct(r.weight)} of the portfolio</span></dd></div>
@@ -39,6 +44,7 @@ function Result({ r }: { r: TradeCheck }) {
       </section>
       <section>
         <div className="section-head"><h2>Rules that fired</h2><span className="count">{r.fired.length}</span></div>
+        <p className="note">Only rules this trade breaks or makes worse. Something already broken that the trade doesn't touch is not listed here; see Today.</p>
         <Findings items={r.fired} empty="None." />
         <p className="note">{r.footer}</p>
       </section>
@@ -68,7 +74,11 @@ export default function Check() {
         <div className="section-head"><h2>Check a trade</h2></div>
         <p className="note">
           Before you place an order in Scalable. The check runs all 12 rules on the portfolio as it would be after
-          the trade, at the latest closing prices.
+          the trade, at the latest prices.
+        </p>
+        <p className="note legend">
+          🟢 PASS: no rule broken or made worse · 🟡 WARN: allowed, but read why first · 🔴 BLOCK: it breaks a rule,
+          don't place it. Buys are in euros, sales in shares.
         </p>
         <form className="form-row" onSubmit={run}>
           <label className="field">Side
