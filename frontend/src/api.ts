@@ -98,9 +98,16 @@ export type Screened = {
   held: boolean; watched: boolean
 }
 export type Report = Scored & { checks: ScoreCheck[] }
-export type SwsIdeas = {
-  ideas: Screened[]; in_sws: string[]; imported_on: string | null; scored_on: string | null
-  add: string[]; remove: { isin: string; name: string }[]; due: boolean
+// One stock in this week's best 30 for 3️⃣ Watchlist in SWS
+export type SwsPick = {
+  isin: string; name: string; sector: string | null; market_cap: string | null
+  total: number; gate: Scored['gate'] | null; trend: Scored['trend']
+  rank: number; rank_bonus: number; rank_source: 'SWS' | 'analysts' | null
+  scored_on: string | null; status: 'keep' | 'new' | 'drop'; reason: string | null
+}
+export type SwsWatchlist = {
+  target: SwsPick[]; dropped: SwsPick[]; in_sws: string[]; imported_on: string | null
+  scored_on: string | null; add: string[]; remove: { isin: string; name: string }[]; due: boolean
 }
 export type Rule = {
   rule: string; name: string; explanation: string; status: Status
@@ -152,14 +159,14 @@ export const api = {
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
   screener: () => request<Screened[]>('/screener?limit=1000'),
   candidates: () => request<Screened[]>('/candidates'),
-  swsIdeas: () => request<SwsIdeas>('/sws/ideas'),
-  swsImported: () => request<SwsIdeas>('/sws/ideas/imported', { method: 'POST' }),
+  swsWatchlist: () => request<SwsWatchlist>('/sws/watchlist'),
+  swsImported: () => request<SwsWatchlist>('/sws/watchlist/imported', { method: 'POST' }),
   swsDownload: async () => {
     const auth = await authHeader()
     if (auth == null) throw new SignedOut('You are signed out.')
-    const response = await fetch('/api/sws/ideas.csv', { headers: auth })
+    const response = await fetch('/api/sws/watchlist.csv', { headers: auth })
     if (!response.ok) throw new ApiError(`Download failed (${response.status})`)
-    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'sws-ideas.csv'
+    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'sws-watchlist.csv'
     const link = document.createElement('a')
     link.href = URL.createObjectURL(await response.blob())
     link.download = name

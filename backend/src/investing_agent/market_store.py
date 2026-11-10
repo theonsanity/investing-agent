@@ -83,6 +83,10 @@ class StoredMarket:
     def forget(self, isin: str) -> None:
         self.source.forget(isin)
 
+    def per_eur(self, currency: str) -> Decimal | None:
+        """Read fresh from the source, like live quotes."""
+        return self.source.per_eur(currency)
+
     def fundamentals(self, isin: str) -> Fundamentals | None:
         self._load()
         if isin not in self._fundamentals:

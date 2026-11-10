@@ -15,7 +15,7 @@ from investing_agent.app import create_app
 from investing_agent.config import berlin_now
 from investing_agent.live import FolderBlobs
 from investing_agent.market_yahoo import YahooMarket
-from investing_agent.store import metadata
+from investing_agent.store import create_schema
 
 DATA_DIR = Path(__file__).resolve().parents[2] / ".data" / "postgres"
 SNAPSHOT_DIR = DATA_DIR.parent / "snapshots"
@@ -25,7 +25,7 @@ def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     server = pgserver.get_server(DATA_DIR)  # type: ignore[attr-defined]
     engine = sa.create_engine(server.get_uri().replace("postgresql://", "postgresql+psycopg://"))
-    metadata.create_all(engine)
+    create_schema(engine)
     uvicorn.run(create_app(engine, YahooMarket(), clock=berlin_now,
                            blobs=FolderBlobs(SNAPSHOT_DIR)), host="127.0.0.1", port=8000)
 

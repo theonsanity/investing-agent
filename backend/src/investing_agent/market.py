@@ -126,6 +126,10 @@ class MarketData(Protocol):
         """Drop what is cached for this ISIN (the universe passes thousands through)."""
         ...
 
+    def per_eur(self, currency: str) -> Decimal | None:
+        """The latest ECB rate: units of `currency` per euro; None if unavailable."""
+        ...
+
 
 def close_on_or_before(closes: dict[date, Decimal], day: date,
                        max_age: timedelta = timedelta(days=7)) -> Decimal | None:

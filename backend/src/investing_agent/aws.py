@@ -12,7 +12,7 @@ from investing_agent.app import DB_FREE_JOBS, create_app
 from investing_agent.config import berlin_now, edgar_from_env, engine_from_env, mailer_from_env
 from investing_agent.live import blobs_from_env
 from investing_agent.market_yahoo import YahooMarket
-from investing_agent.store import metadata
+from investing_agent.store import create_schema
 from investing_agent.venues import ScalableVenues
 
 _engine = engine_from_env()
@@ -55,7 +55,7 @@ def _wake(patience: float) -> None:
                 raise
             time.sleep(2)
     if not _schema_ready:
-        metadata.create_all(_engine)  # idempotent: creates missing tables only
+        create_schema(_engine)  # idempotent: missing tables and newly added columns
         _schema_ready = True
     _awake_until = time.monotonic() + 60
 

@@ -16,10 +16,10 @@ CLASSIFY_BATCH = 100
 GIVE_UP = 100  # empty answers in a row mean an outage or rate limit (longest real gap: 27 stocks)
 CANDIDATE_TOTAL = 22  # a clear opportunity: this score or more, quality gate passed, trend up
 CANDIDATES = 5
-# The ideas list kept as a portfolio in Simply Wall St (max 30 holdings per portfolio there)
-SWS_IDEAS = 25
-SWS_IDEA_TOTAL = 23  # quality gate passed and this score or more, trend not down
-SWS_IDEA_CAP = Decimal("3e9")  # EUR
+# The watchlist kept as the 3️⃣ Watchlist portfolio in Simply Wall St (max 30 holdings there)
+SWS_WATCHLIST = 30
+SWS_WATCH_TOTAL = 21  # qualifies: quality gate passed, this score or more, trend not down
+SWS_SECTOR_MAX = 6  # new names fill a slot only while their sector has fewer than this
 
 
 class Venues(Protocol):

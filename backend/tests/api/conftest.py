@@ -47,6 +47,7 @@ class FakeMarket:
         self.remembered: dict[str, tuple[str, ...]] = {}
         self.price_requests = 0
         self.live: dict[str, Decimal] = {}
+        self.fx: dict[str, Decimal] = {}
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
         self.closes[isin] = {date.fromisoformat(d): Decimal(p) for d, p in closes.items()}
@@ -80,6 +81,9 @@ class FakeMarket:
 
     def live_prices(self, isins: Sequence[str]) -> dict[str, Decimal]:
         return {i: p for i, p in self.live.items() if i in isins}
+
+    def per_eur(self, currency: str) -> Decimal | None:
+        return Decimal(1) if currency == "EUR" else self.fx.get(currency)
 
 
     def sector(self, isin: str) -> str | None:
