@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, RATINGS, type ImportResult, type Inputs as InputsData, type Settings } from '../api'
+import { api, RATINGS, type ImportResult, type Inputs as InputsData, type Settings, type SwsExportResult } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 
@@ -82,6 +82,40 @@ function Lookthrough({ data, reload }: { data: InputsData; reload: () => void })
   )
 }
 
+function SwsExport({ data, reload }: { data: InputsData; reload: () => void }) {
+  const [result, setResult] = useState<SwsExportResult>()
+  const action = useAction()
+  const send = (files: FileList | null) => files && files.length && action.run(async () => {
+    setResult(await api.uploadSwsExport([...files])); reload(); return 'Uploaded.'
+  })
+  const e = data.sws_export
+  return (
+    <section>
+      <div className="section-head"><h2>Simply Wall St export</h2>
+        <span className="count">{e.pulled_on ? `${e.companies} companies from ${e.pulled_on}${e.stale ? ' (stale)' : ''}` : 'none yet'}</span></div>
+      <p className="note">
+        In SWS, open each portfolio (1️⃣ A-M, 2️⃣ M-Z, 3️⃣ Watchlist) and download its holdings CSV, then choose all
+        the files here at once, weekly. Each company is matched to your holdings and watchlist by name. The app keeps SWS's
+        fair value and discount, growth forecasts, snowflake and dividend dates; for holdings these become the SWS numbers
+        below that the rules use. Share counts in the files are ignored: Scalable's export stays the source of truth.
+      </p>
+      <div className="form-row">
+        <label className="button">{action.busy ? 'Uploading…' : 'Choose SWS export files'}
+          <input type="file" accept=".csv,text/csv" multiple hidden disabled={action.busy} onChange={(ev) => send(ev.target.files)} />
+        </label>
+        {action.message}
+      </div>
+      {result ? (
+        <p className="note">
+          {result.matched} companies matched, {result.rules_numbers} holdings got SWS numbers for the rules, {result.funds_skipped} funds skipped.
+          {result.unmatched.length ? <span className="neg"> Not matched: {result.unmatched.join(', ')}.</span> : null}
+          {result.missing.length ? <span className="muted"> {result.missing.length} holdings or watched stocks had no row in the files.</span> : null}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
 function SwsNumbers({ data, reload }: { data: InputsData; reload: () => void }) {
   const today = new Date().toISOString().slice(0, 10)
   const [pulledOn, setPulledOn] = useState(today)
@@ -109,7 +143,7 @@ function SwsNumbers({ data, reload }: { data: InputsData; reload: () => void }) 
   )
   return (
     <section>
-      <div className="section-head"><h2>SWS numbers (optional)</h2><span className="count">stale after 45 days</span></div>
+      <div className="section-head"><h2>SWS numbers by hand (optional)</h2><span className="count">stale after 45 days</span></div>
       <p className="note">
         They sharpen the valuation signal: without them it uses the analysts' mean target price from Yahoo.
         
@@ -228,6 +262,7 @@ export default function Inputs() {
       <State of={inputs} what="your inputs">
         {(data) => (
           <>
+            <SwsExport data={data} reload={inputs.reload} />
             <Lookthrough data={data} reload={inputs.reload} />
             <SwsNumbers data={data} reload={inputs.reload} />
             <Ratings data={data} reload={inputs.reload} />

@@ -3,6 +3,7 @@ import { api, ROLE_LABELS, STOCK_ROLES, ZONE_LABELS, type Review, type ReviewPos
 import { eur, pct, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
+import { opinionText } from './SecondOpinion'
 
 type Column = 'ticker' | 'role' | 'signal' | 'theme' | 'value' | 'weight' | 'return_pct'
 const COLUMNS: { id: Column; label: string; numeric: boolean }[] = [
@@ -43,11 +44,13 @@ function SignalCell({ p }: { p: ReviewPosition }) {
   if (!s) return <span className="muted">–</span>
   const discount = s.discount_pct == null ? '' : Number(s.discount_pct) >= 0
     ? `${pct(s.discount_pct)} below fair value` : `${pct(String(-Number(s.discount_pct)))} above fair value`
+  const both = opinionText(p)
   return (
-    <span title={`${discount}${s.source === 'Yahoo' ? ' (analysts’ target; enter SWS numbers to use yours)' : s.source === 'SWS' ? ' (your SWS numbers)' : ''}`}>
+    <span title={`${discount}${s.source === 'Yahoo' ? ' (analysts’ target; upload an SWS export on Inputs to use SWS)' : s.source === 'SWS' ? ' (SWS fair value)' : ''}${both ? `\n\n${both}` : ''}`}>
       {ZONE_LABELS[s.zone]}
       {s.falling ? <span className="neg"> ↘ falling</span> : null}
       {s.source === 'Yahoo' ? <span className="isin">est.</span> : null}
+      {p.disagree ? <span className="neg" title="SWS and the analysts are 25 points or more apart on the price"> ⚠</span> : null}
     </span>
   )
 }
@@ -127,7 +130,8 @@ export default function Holdings() {
             now) · 🔴 a breach (the rule asks you to act). Hover a circle for the reason, or open Today for all of them.
             It counts rules about the stock itself (size, cost, trades); theme and country caps show on Today.
             <br />"Against cost" is today's value against what you paid on average, fees included. "est." means the
-            number comes from Yahoo, not your own SWS numbers.
+            number comes from Yahoo (analysts' target), not SWS. ⚠ means SWS and the analysts are 25 points or more
+            apart on the price; hover the signal to see both.
           </p>
           <Table data={data} reload={review.reload} />
         </section>

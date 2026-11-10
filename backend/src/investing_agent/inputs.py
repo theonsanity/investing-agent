@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -24,10 +25,11 @@ from fastapi import APIRouter, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
+from investing_agent import sws_export
 from investing_agent.market import Listing
 from investing_agent.scalable import Holding
-from investing_agent.store import (lookthrough, position_tickers, profiles, ratings,
-                                   sws_values)
+from investing_agent.store import (instruments, lookthrough, position_tickers, profiles, ratings,
+                                   sws_snapshot, sws_values, watchlist)
 from investing_agent.tax import AssetClass
 
 RULES_FILE = Path(__file__).with_name("rules.yaml")
@@ -426,7 +428,65 @@ def router(engine: sa.Engine, holdings: Callable[[], list[Holding]],
             "ratings": [{"ticker": r.ticker, "rating": r.rating,
                          "updated": r.updated.isoformat(), "note": r.note}
                         for _, r in sorted(rated.items())],
+            "sws_export": export_summary(),
         }
+
+    def export_summary() -> dict[str, Any]:
+        with engine.connect() as db:
+            rows = db.execute(sa.select(sws_snapshot.c.pulled_on)).all()
+        latest = max((r.pulled_on for r in rows), default=None)
+        return {"companies": len(rows), "pulled_on": latest.isoformat() if latest else None,
+                "stale": latest is not None
+                and (clock().date() - latest).days > thresholds().sws_stale_days}
+
+    @api.post("/sws/export")
+    def post_sws_export(files: list[UploadFile],
+                        pulled_on: date | None = Query(None)) -> dict[str, Any]:
+        """One or more SWS portfolio exports. Each company row is matched to a holding or a
+        watched stock by name and kept per ISIN; for holdings it also becomes the SWS numbers
+        the rules use. Funds are skipped; share counts are ignored."""
+        day = pulled_on or clock().date()
+        rows: list[sws_export.ExportRow] = []
+        for upload in files:
+            try:
+                rows += sws_export.parse(upload.file.read())
+            except (ValueError, UnicodeDecodeError) as error:
+                raise HTTPException(400, f"{upload.filename}: {error}") from error
+        with engine.connect() as db:
+            tickers = {r.isin: r.ticker for r in db.execute(sa.select(position_tickers))}
+            watched = set(db.scalars(sa.select(watchlist.c.isin)))
+            held = {h.isin: h.name for h in holdings()
+                    if h.asset is not AssetClass.EQUITY_ETF}
+            known = dict(db.execute(sa.select(instruments.c.isin, instruments.c.name).where(
+                instruments.c.isin.in_(sorted(watched | set(held))))).all())
+        names = {isin: [n for n in (held.get(isin), known.get(isin)) if n]
+                 for isin in sorted(watched | set(held))}
+        matched, unmatched = sws_export.match(rows, names)
+        values: dict[str, dict[str, Any]] = {}
+        for isin, row in matched.items():
+            ticker = tickers.get(isin)
+            if isin in held and ticker and row.discount_pct is not None \
+                    and row.growth_pct is not None and ticker not in values:
+                values[ticker] = {
+                    "ticker": ticker, "pulled_on": day, "discount_pct": row.discount_pct,
+                    "growth_pct": row.growth_pct, "weekly_vol_pct": None,
+                    "health_score": row.snowflake["health"],
+                    "future_score": row.snowflake["future"], "analyst_count": None,
+                    "profitable": None if row.net_margin_pct is None else row.net_margin_pct > 0}
+        with engine.begin() as db:
+            for isin, row in matched.items():
+                record = {"isin": isin, "pulled_on": day, "symbol": row.symbol,
+                          "company": row.company, "data": json.dumps(row.to_json())}
+                db.execute(insert(sws_snapshot).values(record).on_conflict_do_update(
+                    index_elements=["isin"], set_=record))
+            for value in values.values():
+                db.execute(insert(sws_values).values(value).on_conflict_do_update(
+                    index_elements=["ticker", "pulled_on"], set_=value))
+        on_change()
+        return {"matched": len(matched), "rules_numbers": len(values),
+                "funds_skipped": sum(1 for r in rows if r.fund),
+                "unmatched": sorted({f"{r.company} ({r.symbol})" for r in unmatched}),
+                "missing": sorted(i for i in names if i not in matched)}
 
     @api.put("/tickers/{isin}")
     def put_ticker(isin: str, entry: TickerEntry) -> TickerEntry:

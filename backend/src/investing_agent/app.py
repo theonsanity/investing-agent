@@ -14,7 +14,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import benchmark, inputs, live, pretrade, scalable, scoring, tax, universe
+from investing_agent import (benchmark, inputs, live, pretrade, scalable, scoring, sws_export,
+                             tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -228,6 +229,15 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     def review_json(review: Review) -> dict[str, Any]:
         book = review.book
         known = live.alert_state(store)
+        snapshot = sws_export.load(engine)
+        stale_days = inputs.thresholds().sws_stale_days
+
+        def second_opinion(p: books.Position) -> dict[str, Any]:
+            isin = next((line.isin for line in p.lines if line.isin in snapshot),
+                        p.lines[0].isin)
+            return sws_export.view(isin, snapshot, market.fundamentals(isin), book.as_of,
+                                   stale_days)
+
         positions = []
         for p in sorted(book.positions, key=lambda p: -(p.value or Decimal(0))):
             profile = book.profiles.get(p.ticker)
@@ -249,6 +259,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                 "status": review.status_of(p.ticker),
                 "sws_pulled_on": sws.pulled_on.isoformat() if sws and sws.source == "SWS" else None,
                 "stale": p.ticker in review.stale_sws,
+                **({} if p.etf else second_opinion(p)),
             })
         ranked = sorted(review.findings, key=lambda f: (-SEVERITY[f.status], f.rule, f.subject))
 

@@ -121,6 +121,15 @@ sws_values = sa.Table(
     sa.Column("profitable", sa.Boolean, nullable=True),
 )
 
+sws_snapshot = sa.Table(
+    "sws_snapshot", metadata,  # the latest row of an SWS portfolio export, per ISIN
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("pulled_on", sa.Date, nullable=False),
+    sa.Column("symbol", sa.Text, nullable=False),  # SWS's listing code, e.g. MSF, AMAD.F
+    sa.Column("company", sa.Text, nullable=False),
+    sa.Column("data", sa.Text, nullable=False),  # JSON: valuation, growth, snowflake, dividends
+)
+
 ratings = sa.Table(
     "ratings", metadata,  # rating history: R9 needs the rating on the day of each buy
     sa.Column("ticker", sa.Text, primary_key=True),

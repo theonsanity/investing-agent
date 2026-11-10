@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { api, ROLE_LABELS, type Report, type Role, type Scored } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
-import { AXIS_LABELS } from '../format'
+import { AXIS_LABELS, pct } from '../format'
+import { opinionText, SwsCell } from './SecondOpinion'
 import { Snowflake } from './Snowflake'
 
 const GATE: Record<Scored['gate'], string> = {
@@ -131,18 +132,25 @@ export default function Analyze() {
           a strong stock whose trend is still down. Role is the one in force for your holdings; "if bought" is what the
           data would give a watchlist stock. Click a stock for every check behind its score.
         </p>
+        <p className="note legend">
+          <strong>Rank</strong> sorts the list: the score plus a valuation bonus, +2 when the price is 20% or more below
+          fair value, +1 at 10%, −2 when it is above fair value (SWS's fair value, else the analysts' target, marked est.).
+          <strong> SWS</strong> is Simply Wall St's snowflake total out of 30, from your latest SWS export (Inputs); ⚠ marks
+          a gap of 6 points or more to the app's score, or SWS and the analysts 25 points apart on the price. Hover for details.
+        </p>
         <State of={scores} what="scores">
           {(rows) => (
             <table>
               <thead>
                 <tr>
-                  <th>Stock</th><th>Sector</th><th>Role</th><th className="num">Score</th>
+                  <th>Stock</th><th>Sector</th><th>Role</th><th className="num">Rank</th><th className="num">Score</th>
                   <th className="num">Value</th><th className="num">Growth</th><th className="num">Past</th>
-                  <th className="num">Health</th><th className="num">Dividends</th><th>Trend</th><th />
+                  <th className="num">Health</th><th className="num">Dividends</th><th className="num">SWS</th>
+                  <th className="num">Below fair value</th><th>Trend</th><th />
                 </tr>
               </thead>
               <tbody>
-                {[...rows].sort((a, b) => b.total - a.total).map((r) => (
+                {[...rows].sort((a, b) => (b.rank ?? b.total) - (a.rank ?? a.total) || b.total - a.total).map((r) => (
                   <tr key={r.isin}>
                     <td><a href={`#analyze/${r.isin}`}>{r.name}</a>{r.held ? null : <span className="isin">watchlist</span>}</td>
                     <td className="muted">{r.sector ?? '–'}</td>
@@ -150,10 +158,19 @@ export default function Analyze() {
                       const { role, mine } = roleOf(r)
                       return role ? <>{ROLE_LABELS[role]}{mine ? null : <span className="isin">if bought</span>}</> : <span className="muted">–</span>
                     })()}</td>
+                    <td className="num" title={r.rank_bonus ? `Score ${r.total} ${r.rank_bonus > 0 ? '+' : '−'} ${Math.abs(r.rank_bonus)} for the discount to fair value (${r.rank_source})` : `Score ${r.total}, no valuation bonus`}>
+                      <strong>{r.rank ?? r.total}</strong>{r.rank_bonus ? <span className={r.rank_bonus > 0 ? 'pos' : 'neg'}> {r.rank_bonus > 0 ? '+' : '−'}{Math.abs(r.rank_bonus)}</span> : null}
+                    </td>
                     <td className="num"><ScoreCell row={r} /></td>
                     {(['value', 'growth', 'past', 'health', 'dividends'] as const).map((a) => (
                       <td key={a} className={`num ${a === 'health' && r.axes.health < 2 && r.gate !== 'not_enough_data' ? 'neg' : ''}`}>{r.axes[a]}</td>
                     ))}
+                    <td className="num"><SwsCell row={r} appTotal={r.total} /></td>
+                    <td className="num nowrap" title={opinionText(r)}>
+                      {r.sws?.discount_pct != null ? <span className={Number(r.sws.discount_pct) < 0 ? 'neg' : undefined}>{pct(r.sws.discount_pct)}</span>
+                        : r.analyst_discount_pct != null ? <span className="muted">{pct(r.analyst_discount_pct)} <span className="isin">est.</span></span> : <span className="muted">–</span>}
+                      {r.disagree ? ' ⚠' : ''}
+                    </td>
                     <td className={r.trend === 'down' ? 'neg' : r.trend === 'up' ? 'pos' : 'muted'}>{r.trend ? TREND[r.trend] : '–'}</td>
                     <td>{r.flags.includes('strong_but_falling') ? <span className="tag">Buy when it turns</span> : null}</td>
                   </tr>

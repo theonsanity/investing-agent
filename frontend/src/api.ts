@@ -16,6 +16,18 @@ export const ZONE_LABELS: Record<Zone, string> = {
 export type Signal = { zone: Zone; discount_pct: string | null; falling: boolean; source: 'SWS' | 'Yahoo' | null }
 export const RATINGS = ['Strong Buy', 'Buy', 'Accumulate', 'Hold', 'Wait', 'Sell', 'Strong Sell', 'Avoid'] as const
 
+export type SwsView = {
+  symbol: string; pulled_on: string; stale: boolean; discount_pct: string | null
+  snowflake: { value: number; future: number; past: number; health: number; dividends: number }
+  total: number; growth_pct: string | null; pe: string | null; forward_pe: string | null
+  dividend_yield_pct: string | null; ex_dividend: string | null; pay_date: string | null
+}
+// SWS's view of a company next to the analysts' (Yahoo), from the latest SWS export
+export type SecondOpinion = { sws?: SwsView | null; analyst_discount_pct?: string | null; disagree?: boolean }
+export type SwsExportResult = {
+  matched: number; rules_numbers: number; funds_skipped: number; unmatched: string[]; missing: string[]
+}
+
 export type Finding = {
   rule: string; name: string; status: Status; subject: string; message: string
   measured: string | null; threshold: string | null; unit: '%' | 'EUR' | 'count'; new: boolean | null
@@ -26,7 +38,7 @@ export type ReviewPosition = {
   role: Role | null; proposed_role: Role | null; overridden: boolean; signal: Signal | null
   theme: string | null; sub: string | null; country: string | null; status: Status
   sws_pulled_on: string | null; stale: boolean
-}
+} & SecondOpinion
 export type Share = { name: string; pct: string }
 export type Review = {
   as_of: string; priced_at: string | null; total: string; drawdown: string | null; brake_since: string | null
@@ -57,6 +69,7 @@ export type Inputs = {
   positions: { isin: string; name: string; ticker: string | null; etf: boolean; mapped: boolean }[]
   profiles: Profile[]; lookthrough: Record<string, Record<string, string>>
   sws: SwsValues[]; ratings: { ticker: string; rating: string; updated: string; note: string }[]
+  sws_export: { companies: number; pulled_on: string | null; stale: boolean }
 }
 export type SeedResult = {
   matched: Record<string, string>
@@ -77,7 +90,8 @@ export type Scored = {
   isin: string; name: string; sector: string | null; held: boolean; axes: Axes
   total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
   trend: 'up' | 'down' | 'sideways' | null; flags: string[]; proposed_role?: Role | null
-}
+  rank?: number; rank_bonus?: number; rank_source?: 'SWS' | 'analysts' | null
+} & SecondOpinion
 export type Screened = {
   isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
   total: number; gate: Scored['gate']; trend: Scored['trend']; axes: Axes | null; scored_on: string
@@ -162,6 +176,11 @@ export const api = {
     request<unknown>(`/inputs/lookthrough/${at(ticker)}`, json('PUT', { weights })),
   addSws: (pulledOn: string, rows: Record<string, unknown>[]) =>
     request<{ stored: number }>('/inputs/sws', json('POST', { pulled_on: pulledOn, rows })),
+  uploadSwsExport: (files: File[]) => {
+    const form = new FormData()
+    files.forEach((f) => form.append('files', f))
+    return request<SwsExportResult>('/inputs/sws/export', { method: 'POST', body: form })
+  },
   uploadSws: (pulledOn: string, f: File) =>
     request<{ stored: number }>(`/inputs/sws/csv?pulled_on=${pulledOn}`, file(f)),
   setRating: (ticker: string, rating: string, note: string) =>

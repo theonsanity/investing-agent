@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Query, Response
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import roles, scalable, scores, tax, universe
+from investing_agent import roles, scalable, scores, sws_export, tax, universe
 from investing_agent.inputs import thresholds
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
@@ -69,6 +69,8 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         held = {h.isin for h in scalable.holdings(rows, as_of) if h.asset is tax.AssetClass.STOCK}
         isins = sorted(held | set(watched()))
         companies = {isin: market.fundamentals(isin) for isin in isins}
+        snapshot = sws_export.load(engine)
+        stale_days = thresholds().sws_stale_days
         result = []
         for isin in isins:
             company = companies[isin]
@@ -87,8 +89,20 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 "flags": ["strong_but_falling"] if score.gate == "pass"
                 and score.total >= scores.STRONG and direction == "down" else [],
                 "checks": score.checks,
+                **ranked(score.total, sws_export.view(isin, snapshot, company, as_of,
+                                                      stale_days)),
             })
         return result
+
+    def ranked(total: int, opinion: dict[str, Any]) -> dict[str, Any]:
+        """The score plus a valuation bonus: SWS's discount to fair value, else the analysts'."""
+        sws = opinion["sws"]
+        basis = sws["discount_pct"] if sws and sws["discount_pct"] is not None \
+            else opinion["analyst_discount_pct"]
+        bonus = sws_export.rank_bonus(None if basis is None else Decimal(basis))
+        return {**opinion, "rank": total + bonus, "rank_bonus": bonus,
+                "rank_source": "SWS" if sws and sws["discount_pct"] is not None
+                else "analysts" if basis is not None else None}
 
     @api.get("/scores")
     def get_scores(as_of: date | None = None) -> list[dict[str, Any]]:
