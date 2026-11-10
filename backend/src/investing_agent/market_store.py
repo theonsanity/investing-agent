@@ -93,6 +93,19 @@ class StoredMarket:
             return self._fetch_fundamentals(isin)
         return self._fundamentals[isin]
 
+    def missing(self, isins: Iterable[str]) -> list[str]:
+        """The instruments with no stored prices or no stored company data: reading them
+        would fetch from the source first, which takes seconds each."""
+        self._load()
+        return sorted(i for i in set(isins)
+                      if i not in self._series or i not in self._fundamentals)
+
+    def fill(self, isins: Iterable[str]) -> None:
+        """Fetch only what is not stored yet, prices and company data."""
+        for isin in self.missing(isins):
+            self._get(isin)
+            self.fundamentals(isin)
+
     def _get(self, isin: str) -> _Series:
         self._load()
         if isin not in self._series:

@@ -30,6 +30,7 @@ from investing_agent.store import instruments, settings, watchlist
 
 log = logging.getLogger(__name__)
 SWS_KEY = "sws_watchlist"  # settings row: 3️⃣ Watchlist in Simply Wall St as last imported
+FETCH_BUDGET = 12.0  # seconds of fetching per Scores request; the API stops at 29
 TREND_ORDER = {"up": 0, "sideways": 1}  # filling the watchlist: rising first, unknown last
 
 
@@ -50,8 +51,10 @@ def listing_currency(isin: str, tickers: tuple[str, ...]) -> str:
 
 def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
            load_rows: Callable[[], list[scalable.BrokerRow]], clock: Callable[[], datetime],
-           venues: universe.Venues | None) -> tuple[APIRouter, dict[str, Callable[[], Any]]]:
-    """The API routes, and the scheduled jobs by name."""
+           venues: universe.Venues | None, refresh_later: Callable[[], None] | None = None,
+           ) -> tuple[APIRouter, dict[str, Callable[[], Any]]]:
+    """The API routes, and the scheduled jobs by name. `refresh_later` starts the market
+    refresh in the background (it fills what Scores could not fetch in time)."""
     api = APIRouter()
 
     def watched() -> list[str]:
@@ -87,6 +90,8 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         names = scalable.readable_names(rows)
         held = {h.isin for h in scalable.holdings(rows, as_of) if h.asset is tax.AssetClass.STOCK}
         isins = sorted(held | set(watched()))
+        pending = fetch_within_budget(isins)
+        isins = [i for i in isins if i not in pending]
         companies = {isin: market.fundamentals(isin) for isin in isins}
         snapshot = sws_export.load(engine)
         stale_days = thresholds().sws_stale_days
@@ -111,7 +116,26 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 **ranked(score.total, sws_export.view(isin, snapshot, company, as_of,
                                                       stale_days)),
             })
+        for isin in sorted(pending):  # listed, but without numbers until the refresh is done
+            result.append({
+                "isin": isin, "name": names.get(isin) or isin, "sector": None,
+                "held": isin in held, "axes": {axis: 0 for axis in scores.AXES}, "total": 0,
+                "known": 0, "gate": "not_enough_data", "trend": None, "proposed_role": None,
+                "flags": ["loading"], "checks": [], "sws": None, "analyst_discount_pct": None,
+                "disagree": False, "rank": None, "rank_bonus": 0, "rank_source": None})
         return result
+
+    def fetch_within_budget(isins: list[str]) -> set[str]:
+        """Fetch stocks with nothing stored yet (newly watched) for at most FETCH_BUDGET
+        seconds, so the request ends inside the API's time limit. What is left is fetched by
+        the market refresh in the background, and shows on the next load."""
+        started = time.monotonic()
+        left = market.missing(isins)
+        while left and time.monotonic() - started < FETCH_BUDGET:
+            market.fill([left.pop(0)])
+        if left and refresh_later is not None:
+            refresh_later()
+        return set(left)
 
     def ranked(total: int, opinion: dict[str, Any]) -> dict[str, Any]:
         """The score plus a valuation bonus: SWS's discount to fair value, else the analysts'."""
@@ -133,7 +157,7 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         """One stock's full report: every check with its figure, the score and the trend."""
         today = as_of or clock().date()
         row = next((r for r in scored(today) if r["isin"] == isin), None)
-        if row is None:  # neither held nor watched: score it alone, without peers
+        if row is None or "loading" in row["flags"]:  # not scored with the others: alone
             company = market.fundamentals(isin)
             score = scores.score(company)
             direction = scores.trend(market.daily_closes(isin, today - timedelta(days=400), today))

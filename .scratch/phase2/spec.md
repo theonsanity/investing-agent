@@ -1,6 +1,6 @@
 # Phase 2: SWS data, a weekly best-30 watchlist, and loose ends
 
-Status: tasks 1 and 2 done and deployed (2026-11-10); tasks 3 and 4 deferred by the user.
+Status: tasks 1 and 2 done and deployed (2026-11-10); task 3 fixed and committed, not deployed; task 4 is the user's.
 Task 2 decisions: rule C, fill order by `rank`, nothing leaves the app watchlist until Done.
 Built as `/sws/watchlist`, `/sws/watchlist.csv`, `/sws/watchlist/imported` (`scoring.py`);
 tests in `backend/tests/api/test_sws_watchlist.py`. Merged into `main`.
