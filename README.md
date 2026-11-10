@@ -10,11 +10,12 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 
 1. **Upload your trades.** In the Scalable app, export your broker transactions as CSV, then upload it under **Inputs**. Upload the whole history each time; trades already uploaded are skipped.
 2. **Nothing to map.** Each holding gets its ticker, theme, country and role automatically after an upload and every evening.
-3. **Optionally enter SWS numbers and ratings** on **Inputs**. Simply Wall St discounts sharpen the valuation signal (otherwise the analysts' target from Yahoo is used); a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
+3. **Upload your Simply Wall St exports** on **Inputs** (the holdings CSV of each SWS portfolio, several at once). Rows are matched to your holdings and watchlist by company name; share counts in them are ignored. SWS's fair value then drives the valuation signal (otherwise the analysts' target from Yahoo is used), and Holdings and Scores show SWS's snowflake next to the app's score, with ⚠ when the two disagree. You can still enter SWS numbers and ratings by hand there; a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
 4. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
 5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
-6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend). **Ideas** lists suggestions and the whole market by score.
-7. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
+6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend), plus a **rank**: the score with up to +2 points for a price well below fair value and −2 above it. **Ideas** lists suggestions and the whole market by score.
+7. **Keep your SWS Watchlist at the best 30, weekly.** When **Ideas** (and Today) shows ⏰, download the file, import it into the 3️⃣ Watchlist portfolio in SWS (Add transactions → Import file), then press **Done**. See [The SWS Watchlist](#the-sws-watchlist).
+8. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
 
 ## The 12 rules
 
@@ -51,6 +52,16 @@ A role changes only when the weekly scores point to a new one 4 weeks in a row (
 
 The **valuation signal** says whether now is a time to add: 🟢 buy zone (20%+ below fair value), ⚪ fair, 🔴 expensive, and ↘ when the price trend is falling. Fair value is your SWS number, otherwise the analysts' mean target. Check a trade warns when you add to an expensive or falling stock.
 
+## The SWS Watchlist
+
+Your watchlist is mirrored as 1-share dummy buys in the 3️⃣ Watchlist portfolio in Simply Wall St (30 holdings at most), so SWS's export covers it. After each Saturday's scoring the app works out the best 30:
+
+- **Stays:** a watched stock that still qualifies: quality gate passed, 21 of 30 or more, trend not falling, not held.
+- **Leaves:** a watched stock that fails one of these (the reason is shown), or one you unwatch by hand. A stock you unwatch is not refilled until you watch it again.
+- **New:** empty slots fill from the whole market (€1B or more, same bar) by rank, then rising trend, then market cap, with at most 6 per sector.
+
+The file holds only the changes: a sell per stock leaving and a buy per new one, priced at the last close in the listing's currency (dollars for US companies, otherwise euros), which only sets the dummy cost. **Your watchlist in the app changes only when you press Done**: stocks that left are unwatched and new ones watched. The reminder clears until the next scoring changes the list.
+
 ## Alerts
 
 All times are Berlin time, Monday to Friday. These are the only emails the app sends.
@@ -60,7 +71,7 @@ All times are Berlin time, Monday to Friday. These are the only emails the app s
 
 Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
 
-Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night, and your holdings' and watchlist's company data and roles on Saturday at 08:00.
+Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night (including each stock's distance to the analysts' target, used for the rank), and your holdings' and watchlist's company data and roles on Saturday at 08:00.
 
 Prices are daily closes in euros from Yahoo Finance, so totals can differ from Scalable's live prices. US companies use their US listing, converted at the ECB rate. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
 

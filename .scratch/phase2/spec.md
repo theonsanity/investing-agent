@@ -1,7 +1,9 @@
 # Phase 2: SWS data, a weekly best-30 watchlist, and loose ends
 
-Status: ready-for-agent (handoff written 2026-11-10)
-Branch: `rules-agent` (not merged into `main`). Read `.scratch/rules-agent/spec.md` and `README.md` first.
+Status: tasks 1 and 2 done and deployed (2026-11-10); tasks 3 and 4 deferred by the user.
+Task 2 decisions: rule C, fill order by `rank`, nothing leaves the app watchlist until Done.
+Built as `/sws/watchlist`, `/sws/watchlist.csv`, `/sws/watchlist/imported` (`scoring.py`);
+tests in `backend/tests/api/test_sws_watchlist.py`. Merged into `main`.
 
 ## Where things stand
 

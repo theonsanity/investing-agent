@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -23,12 +24,28 @@ from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import roles, scalable, scores, sws_export, tax, universe
 from investing_agent.inputs import thresholds
-from investing_agent.market import MarketData
+from investing_agent.market import Fundamentals, MarketData
 from investing_agent.market_store import StoredMarket
 from investing_agent.store import instruments, settings, watchlist
 
 log = logging.getLogger(__name__)
-SWS_KEY = "sws_ideas"  # settings row: the ideas list as last imported into Simply Wall St
+SWS_KEY = "sws_watchlist"  # settings row: 3️⃣ Watchlist in Simply Wall St as last imported
+TREND_ORDER = {"up": 0, "sideways": 1}  # filling the watchlist: rising first, unknown last
+
+
+def analyst_discount(company: Fundamentals | None) -> Decimal | None:
+    """How far the price is below the analysts' mean target, in % (negative: above it)."""
+    if company is None or not company.price or not company.target_price:
+        return None
+    return round((company.target_price - company.price) / company.target_price * 100, 1)
+
+
+def listing_currency(isin: str, tickers: tuple[str, ...]) -> str:
+    """The currency SWS prices a stock in: dollars for a US company (or one only listed in the
+    US), otherwise euros from the German listing. Yahoo tickers without a suffix are US."""
+    us = [t for t in tickers if "." not in t]
+    german = [t for t in tickers if t.endswith((".DE", ".F"))]
+    return "USD" if us and (isin.startswith("US") or not german) else "EUR"
 
 
 def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
@@ -52,12 +69,14 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
 
     @api.put("/watchlist/{isin}")
     def watch(isin: str) -> dict[str, str]:
+        sws_skip(isin, False)  # first: the SWS state is seeded from the watchlist before it
         with engine.begin() as db:
             db.execute(insert(watchlist).values(isin=isin).on_conflict_do_nothing())
         return {"isin": isin}
 
     @api.delete("/watchlist/{isin}")
     def unwatch(isin: str) -> dict[str, str]:
+        sws_skip(isin, True)
         with engine.begin() as db:
             db.execute(sa.delete(watchlist).where(watchlist.c.isin == isin))
         return {"isin": isin}
@@ -230,6 +249,7 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                        "sector": company.sector if company else None,
                        "pe": company.pe if company else None,
                        "revenue_cagr": scores.revenue_cagr(company) if company else None,
+                       "analyst_discount": analyst_discount(company),
                        "scored_on": today}
             except Exception:  # noqa: BLE001 - bad data for one stock must not stop the others
                 log.exception("Scoring %s failed", isin)
@@ -283,90 +303,191 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 taken.add(r["name"])
         return found[:universe.CANDIDATES]
 
-    # --- The ideas list mirrored as a portfolio in Simply Wall St ---
-    # SWS has no API: the app exports the week's changes as a file the user imports into the
-    # "Ideas" portfolio there (1-share buys for new names, sells for names that dropped out),
-    # then confirms; until then the screens remind them.
+    # --- The watchlist mirrored as the 3️⃣ Watchlist portfolio in Simply Wall St ---
+    # SWS has no API. Each week the best 30 are worked out: watched stocks stay while they
+    # still qualify, those that fail leave, and empty slots fill from the whole market by rank.
+    # The app exports the changes as a trade file (1-share buys and sells) the user imports
+    # into SWS. Nothing changes on the app's watchlist until the user presses Done.
 
-    def sws_ideas_list() -> list[dict[str, Any]]:
-        """The best stocks not held or watched: quality gate passed, a high score, a trend
-        that is not down, €3 billion or more; one listing per company."""
-        with engine.connect() as db:
-            taken = set(db.scalars(sa.select(instruments.c.name).where(
-                instruments.c.isin.in_(sorted(set().union(*owned_or_watched(clock().date())))))))
-        found: list[dict[str, Any]] = []
-        for r in screened("pass", universe.SWS_IDEA_TOTAL, limit=1000):
-            if (r["held"] or r["watched"] or r["name"] in taken or r["trend"] == "down"
-                    or r["market_cap"] is None
-                    or Decimal(r["market_cap"]) < universe.SWS_IDEA_CAP):
-                continue
-            found.append(r)
-            taken.add(r["name"])
-            if len(found) == universe.SWS_IDEAS:
-                break
-        return found
+    def sws_save(stored: dict[str, Any]) -> None:
+        value = json.dumps(stored)
+        with engine.begin() as db:
+            db.execute(insert(settings).values(key=SWS_KEY, value=value).on_conflict_do_update(
+                index_elements=[settings.c.key], set_={"value": value}))
 
     def sws_stored() -> dict[str, Any]:
+        """What 3️⃣ Watchlist in SWS holds since the last import. The first read seeds it with
+        the app's watchlist, which was copied into SWS by hand."""
         with engine.connect() as db:
             raw = db.scalar(sa.select(settings.c.value).where(settings.c.key == SWS_KEY))
-        stored: dict[str, Any] = json.loads(raw) if raw else {"holdings": [],
-                                                              "imported_on": None}
+        if raw:
+            stored: dict[str, Any] = json.loads(raw)
+            return stored
+        with engine.connect() as db:
+            rows = db.execute(sa.select(watchlist.c.isin, instruments.c.name).select_from(
+                watchlist.outerjoin(instruments, instruments.c.isin == watchlist.c.isin))
+                .order_by(watchlist.c.isin)).all()
+        stored = {"holdings": [{"isin": isin, "name": name or isin} for isin, name in rows],
+                  "imported_on": None, "skipped": []}
+        sws_save(stored)
         return stored
 
-    def sws_state() -> dict[str, Any]:
-        """Compared by company name: a company SWS holds under another listing (a share and
-        its ADR) counts as held, and a sale names the listing SWS actually holds."""
+    def sws_skip(isin: str, skipped: bool) -> None:
+        """A stock unwatched by hand is not refilled from the market until watched again."""
         stored = sws_stored()
-        ideas = sws_ideas_list()
-        current = {r["name"] for r in ideas}
-        in_sws = {h["name"] for h in stored["holdings"]}
-        add = [r["isin"] for r in ideas if r["name"] not in in_sws]
-        remove = [h for h in stored["holdings"] if h["name"] not in current]
-        scored_on = max((r["scored_on"] for r in ideas), default=None)
-        return {"ideas": ideas, "in_sws": [h["isin"] for h in stored["holdings"]],
-                "imported_on": stored["imported_on"], "scored_on": scored_on, "add": add,
-                "remove": remove, "due": bool(add or remove)}
+        current = set(stored.get("skipped", []))
+        stored["skipped"] = sorted(current | {isin} if skipped else current - {isin})
+        sws_save(stored)
 
-    @api.get("/sws/ideas")
-    def sws_ideas() -> dict[str, Any]:
-        """The ideas list, what SWS holds since the last import, and the changes still due."""
-        return sws_state()
+    def sws_watchlist_state() -> dict[str, Any]:
+        held, watching = owned_or_watched(clock().date())
+        stored = sws_stored()
+        skipped = set(stored.get("skipped", []))
+        snapshot = sws_export.load(engine)
+        c = instruments.c
+        with engine.connect() as db:
+            known = {r.isin: r for r in db.execute(sa.select(instruments).where(
+                c.isin.in_(sorted(held | watching))))}
+            pool = db.execute(sa.select(instruments).where(
+                c.listed, c.stock, c.scored_on.is_not(None), c.gate == "pass",
+                c.total >= universe.SWS_WATCH_TOTAL, c.market_cap >= universe.MIN_CAP,
+                sa.or_(c.trend.is_(None), c.trend != "down"))).all()
+        in_sws = {h["isin"]: h["name"] for h in stored["holdings"]}
 
-    @api.get("/sws/ideas.csv")
-    def sws_ideas_csv() -> Response:
-        """The changes as an SWS trade file: a 1-share buy per new idea, a 1-share sell per
-        idea that dropped out, at the last close in euros (the price only sets the dummy cost)."""
-        state = sws_state()
+        def entry(isin: str, r: Any, status: str, reason: str | None = None) -> dict[str, Any]:
+            total = r.total if r is not None and r.total is not None else 0
+            sws = snapshot.get(isin)
+            sws_discount = sws[1].get("discount_pct") if sws else None
+            analyst = r.analyst_discount if r is not None else None
+            basis = Decimal(sws_discount) if sws_discount else analyst
+            bonus = sws_export.rank_bonus(basis)
+            return {"isin": isin, "name": (r.name if r is not None else None)
+                    or in_sws.get(isin) or isin,
+                    "sector": r.sector if r is not None else None,
+                    "market_cap": None if r is None or r.market_cap is None
+                    else f"{r.market_cap:.0f}",
+                    "total": total, "gate": r.gate if r is not None else None,
+                    "trend": r.trend if r is not None else None,
+                    "rank": total + bonus, "rank_bonus": bonus,
+                    "rank_source": "SWS" if sws_discount else "analysts" if analyst is not None
+                    else None,
+                    "scored_on": r.scored_on.isoformat() if r is not None and r.scored_on
+                    else None, "status": status, "reason": reason}
+
+        def failure(isin: str, r: Any) -> str | None:
+            if isin in held:
+                return "now held"
+            if r is None or r.scored_on is None:
+                return None  # not scored yet: no reason to drop it
+            if r.gate != "pass":
+                return "failed the quality gate"
+            if (r.total or 0) < universe.SWS_WATCH_TOTAL:
+                return f"score {r.total} of 30, under {universe.SWS_WATCH_TOTAL}"
+            if r.trend == "down":
+                return "trend turned down"
+            return None
+
+        def order(row: dict[str, Any]) -> tuple[int, int, Decimal]:
+            return (-row["rank"], TREND_ORDER.get(row["trend"], 2),
+                    -Decimal(row["market_cap"] or 0))
+
+        kept, dropped = [], []
+        for isin in sorted(watching):
+            why = failure(isin, known.get(isin))
+            if why:
+                dropped.append(entry(isin, known.get(isin), "drop", why))
+            else:
+                kept.append(entry(isin, known.get(isin), "keep"))
+        kept = sorted(kept, key=order)[:universe.SWS_WATCHLIST]  # SWS holds 30 at most
+
+        taken = {r["name"] for r in kept} | {r["name"] for r in dropped} | \
+            {r.name for isin, r in known.items() if isin in held and r.name}
+        sectors = Counter(r["sector"] for r in kept if r["sector"])
+        fills: list[dict[str, Any]] = []
+        for row in sorted((entry(r.isin, r, "new") for r in pool
+                           if r.isin not in held | watching | skipped), key=order):
+            if len(kept) + len(fills) >= universe.SWS_WATCHLIST:
+                break
+            if row["name"] in taken or (row["sector"] and
+                                        sectors[row["sector"]] >= universe.SWS_SECTOR_MAX):
+                continue
+            fills.append(row)
+            taken.add(row["name"])
+            if row["sector"]:
+                sectors[row["sector"]] += 1
+
+        target = kept + fills
+        names = {r["name"] for r in target}
+        held_names = set(in_sws.values())
+        add = [r["isin"] for r in target if r["name"] not in held_names]
+        remove = [h for h in stored["holdings"] if h["name"] not in names]
+        return {"target": target, "dropped": dropped, "in_sws": list(in_sws),
+                "imported_on": stored["imported_on"],
+                "scored_on": max((r["scored_on"] for r in target if r["scored_on"]),
+                                 default=None),
+                "add": add, "remove": remove, "due": bool(add or remove or dropped)}
+
+    @api.get("/sws/watchlist")
+    def sws_watchlist() -> dict[str, Any]:
+        """This week's best 30, what SWS holds since the last import, and the changes due."""
+        return sws_watchlist_state()
+
+    @api.get("/sws/watchlist.csv")
+    def sws_watchlist_csv() -> Response:
+        """The changes as an SWS trade file: a 1-share sell per stock leaving, a 1-share buy per
+        new one, at the last close in the listing's currency (SWS reads prices that way; the
+        price only sets the dummy cost). US listings are priced in dollars, the rest in euros."""
+        state = sws_watchlist_state()
         today = clock().date()
-        names = {r["isin"]: r["name"] for r in state["ideas"]}
+        names = {r["isin"]: r["name"] for r in state["target"]}
+        rows = [(h["isin"], h["name"], "Sell") for h in state["remove"]] + \
+            [(isin, names[isin], "Buy") for isin in state["add"]]
+        with engine.connect() as db:
+            tickers = {isin: tuple(t for t in (found or "").split(",") if t)
+                       for isin, found in db.execute(
+                           sa.select(instruments.c.isin, instruments.c.tickers)
+                           .where(instruments.c.isin.in_([r[0] for r in rows])))}
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(["ISIN", "Name", "Transaction type", "Date", "Shares", "Price",
                          "Currency"])
-        rows = [(r["isin"], r["name"], "Sell") for r in state["remove"]] + \
-            [(isin, names[isin], "Buy") for isin in state["add"]]
         for isin, name, side in rows:
+            if tickers.get(isin):
+                market.remember(isin, tickers[isin])
             closes = market.daily_closes(isin, today - timedelta(days=10), today)
             price = closes[max(closes)] if closes else None
+            currency = listing_currency(isin, tickers.get(isin, ()))
+            rate = market.per_eur(currency) if price is not None else None
+            if rate is None:
+                currency = "EUR"
+            elif price is not None:
+                price *= rate
             writer.writerow([isin, name, side, today.strftime("%d/%m/%Y"), 1,
-                             "" if price is None else f"{price:.2f}", "EUR"])
+                             "" if price is None else f"{price:.2f}", currency])
         return Response(out.getvalue(), media_type="text/csv", headers={
-            "Content-Disposition": f'attachment; filename="sws-ideas-{today.isoformat()}.csv"'})
+            "Content-Disposition":
+                f'attachment; filename="sws-watchlist-{today.isoformat()}.csv"'})
 
-    @api.post("/sws/ideas/imported")
-    def sws_ideas_imported() -> dict[str, Any]:
-        """The user imported the file: SWS now holds this week's list (keeping the listing
-        it already holds for a company that stayed)."""
-        state = sws_state()
-        kept = [h for h in sws_stored()["holdings"] if h not in state["remove"]]
-        added = [{"isin": r["isin"], "name": r["name"]} for r in state["ideas"]
-                 if r["isin"] in state["add"]]
-        value = json.dumps({"holdings": kept + added,
-                            "imported_on": clock().date().isoformat()})
+    @api.post("/sws/watchlist/imported")
+    def sws_watchlist_imported() -> dict[str, Any]:
+        """The user imported the file: SWS now holds this week's 30 (keeping the listing it
+        already holds for a company that stayed), and the app's watchlist follows: stocks that
+        failed leave it, new ones join."""
+        state = sws_watchlist_state()
+        stored = sws_stored()
         with engine.begin() as db:
-            db.execute(insert(settings).values(key=SWS_KEY, value=value).on_conflict_do_update(
-                index_elements=[settings.c.key], set_={"value": value}))
-        return sws_state()
+            dropped = [r["isin"] for r in state["dropped"]]
+            if dropped:
+                db.execute(sa.delete(watchlist).where(watchlist.c.isin.in_(dropped)))
+            for r in state["target"]:
+                db.execute(insert(watchlist).values(isin=r["isin"]).on_conflict_do_nothing())
+        names = {r["name"] for r in state["target"]}
+        kept = [h for h in stored["holdings"] if h["name"] in names]
+        added = [{"isin": r["isin"], "name": r["name"]} for r in state["target"]
+                 if r["isin"] in state["add"]]
+        sws_save({"holdings": kept + added, "imported_on": clock().date().isoformat(),
+                  "skipped": stored.get("skipped", [])})
+        return sws_watchlist_state()
 
     @api.get("/screener")
     def screener(gate: str | None = None, min_total: int = 0, sector: str | None = None,

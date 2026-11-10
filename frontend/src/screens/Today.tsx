@@ -196,7 +196,7 @@ function Body({ data }: { data: Review }) {
 
 export default function Today() {
   const review = useLoad(api.review)
-  const sws = useLoad(api.swsIdeas)
+  const sws = useLoad(api.swsWatchlist)
   return (
     <>
       {sws.data ? <SwsReminder state={sws.data} /> : null}

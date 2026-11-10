@@ -151,6 +151,12 @@ class YahooMarket:
                       self._sector_cache, self._fundamentals_cache):
             cache.pop(isin, None)
 
+    def per_eur(self, currency: str) -> Decimal | None:
+        if currency == "EUR":
+            return Decimal(1)
+        fx = self._per_eur(currency) if currency in ECB_RATES else {}
+        return fx[max(fx)] if fx else None
+
     def _per_eur(self, currency: str) -> dict[date, Decimal]:
         if currency not in self._fx:
             try:

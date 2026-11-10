@@ -81,7 +81,19 @@ instruments = sa.Table(
     sa.Column("pe", sa.Numeric),  # for sector medians
     sa.Column("revenue_cagr", sa.Numeric),
     sa.Column("scored_on", sa.Date),
+    sa.Column("analyst_discount", sa.Numeric),  # % below the analysts' mean target (+ = below)
 )
+
+# Columns added after a table was first created: create_all only creates missing tables.
+_ADDED_COLUMNS = ("ALTER TABLE instruments ADD COLUMN IF NOT EXISTS analyst_discount NUMERIC",)
+
+
+def create_schema(engine: sa.Engine) -> None:
+    """Create missing tables and add columns introduced since; safe to run on every start."""
+    metadata.create_all(engine)
+    with engine.begin() as db:
+        for statement in _ADDED_COLUMNS:
+            db.execute(sa.text(statement))
 
 # --- Inputs for the 12 portfolio rules. Rules work on logical positions named by ticker. ---
 
