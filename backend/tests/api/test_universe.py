@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from investing_agent import universe as universe_rules
 from investing_agent.market import Listing
 
-from .conftest import FakeClock, FakeMarket, FakeVenues, Outbox, scalable_csv, upload
+from .conftest import FakeClock, FakeMarket, FakeVenues, scalable_csv, upload
 from .test_scores import STRONG, WEAK_BALANCE
 
 ASML, SMALL, FUND, ADOBE = "NL0010273215", "US0000000001", "IE00B4L5Y983", "US00724F1012"
@@ -115,24 +115,19 @@ def test_holdings_and_watchlist_are_marked_and_filters_apply(
     assert client.get("/screener", params={"min_total": 29}).json() == []
 
 
-def test_the_weekly_briefing_lists_new_candidates(
-        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock,
-        outbox: Outbox) -> None:
+def test_the_best_unowned_stocks_are_suggested(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
     universe(market, venues)
     clock.now = SATURDAY
     run(client, "universe-list")
     run(client, "universe")
     clock.now = datetime(2025, 6, 7, 9, 0)
 
-    candidates = client.get("/briefing").json()["candidates"]
+    candidates = client.get("/candidates").json()
     assert [(c["name"], c["total"]) for c in candidates] == [("ASML Holding", 28)]
 
-    client.post("/jobs/weekly-briefing")
-    assert "New candidates (not held or watched):\n- ASML Holding (NL0010273215): 28/30, trend up" \
-        in outbox.sent[0].body
-
     client.put(f"/watchlist/{ASML}")
-    assert client.get("/briefing").json()["candidates"] == []
+    assert client.get("/candidates").json() == []
 
 
 def test_a_company_listed_twice_takes_one_candidate_slot(
@@ -148,10 +143,10 @@ def test_a_company_listed_twice_takes_one_candidate_slot(
     run(client, "universe")
     clock.now = datetime(2025, 6, 7, 9, 0)
 
-    assert [c["isin"] for c in client.get("/briefing").json()["candidates"]] == [ASML]
+    assert [c["isin"] for c in client.get("/candidates").json()] == [ASML]
 
     client.put(f"/watchlist/{ASML}")  # following one listing covers the company
-    assert client.get("/briefing").json()["candidates"] == []
+    assert client.get("/candidates").json() == []
 
 
 def test_a_data_outage_stops_the_batch_and_leaves_the_work_for_the_next(
@@ -200,3 +195,45 @@ def test_one_stock_that_fails_does_not_stop_the_others(
 
     monkeypatch.setattr(market, "daily_closes", closes)
     assert run(client, "universe")["scored"] == 1  # the failed one is tried again
+
+
+def test_the_sws_ideas_file_holds_the_weeks_changes_until_imported(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
+    """The ideas list is mirrored as a portfolio in Simply Wall St. The app exports what
+    changed since the last import (buys for new ideas, sells for those that dropped out) and
+    reminds until the user confirms the import."""
+    universe(market, venues)
+    clock.now = SATURDAY
+    run(client, "universe-list")
+    run(client, "universe")
+    clock.now = datetime(2025, 6, 7, 9, 0)
+
+    state = client.get("/sws/ideas").json()
+    assert [r["name"] for r in state["ideas"]] == ["ASML Holding"]
+    assert state["due"] is True and state["add"] == [ASML] and state["remove"] == []
+    lines = client.get("/sws/ideas.csv").text.splitlines()
+    assert lines == ["ISIN,Name,Transaction type,Date,Shares,Price,Currency",
+                     f"{ASML},ASML Holding,Buy,07/06/2025,1,229.50,EUR"]
+
+    state = client.post("/sws/ideas/imported").json()
+    assert state["due"] is False and state["in_sws"] == [ASML]
+    assert state["imported_on"] == "2025-06-07"
+
+    # A second listing of the same company changes nothing: SWS already holds the company
+    venues.isins = {ASML, SMALL, FUND, ADOBE, ASML_ADR}
+    market.listings[ASML_ADR] = Listing("ASML Holding", True, ("ASMLY",))
+    market.caps[ASML_ADR] = D("260e9")
+    market.companies[ASML_ADR] = replace(STRONG, name="ASML Holding")
+    market.set_closes(ASML_ADR, rising())
+    clock.now = SATURDAY + timedelta(days=7)
+    run(client, "universe-list")
+    run(client, "universe")
+    clock.now = datetime(2025, 6, 7, 9, 0)
+    assert client.get("/sws/ideas").json()["due"] is False
+
+    client.put(f"/watchlist/{ASML}")  # now watched: no longer an idea, SWS must sell it
+    state = client.get("/sws/ideas").json()
+    assert state["due"] is True and state["add"] == []
+    assert state["remove"] == [{"isin": ASML, "name": "ASML Holding"}]
+    assert client.get("/sws/ideas.csv").text.splitlines()[1] == \
+        f"{ASML},ASML Holding,Sell,07/06/2025,1,229.50,EUR"

@@ -16,7 +16,7 @@ One person: a private investor in Germany who manages their own portfolio at Sca
 
 ## Product Purpose
 
-A personal investment co-pilot and analyst. It shows the real portfolio after German tax, measures the user's own trading habits against simply holding or buying an MSCI World ETF, warns about concentration and drawdowns, suggests where next month's cash should go, and (in later phases) scores stocks and reads news and earnings. Success means after-tax return against MSCI World (EUR) within a drawdown limit, with running costs counted. **The user makes every decision; the app never places trades.**
+A personal portfolio rules agent. It checks the portfolio against 12 fixed rules (sizing, theme and country concentration, sell discipline, drawdown brake), checks a trade before it is placed (PASS / WARN / BLOCK), and emails as soon as a price move breaks a rule. Numbers and verdicts are computed in code from the user's own data; nothing is estimated. **The user makes every decision; the app never places trades.**
 
 ## Positioning
 
@@ -30,12 +30,12 @@ It is built on the user's own data and rules: their full Scalable transaction hi
 
 ## Capabilities and Constraints
 
-Backend endpoints available now: `/imports/scalable`, `/holdings`, `/tax/{year}` (optionally per bank period), `/settings`, `/audit`, `/risk`, `/plan?amount=`, `/alerts/{isin}`, `/status`, `/jobs/price-alerts`.
+Screens: Today, Holdings, Check a trade, Inputs. Backend endpoints: `/review`, `/check`, `/inputs/*`, `/imports/scalable`, `/performance`, `/settings`, `/status`, `/tax/{year}`, and the jobs `live-check`, `evening-check`, `refresh-market`, `snapshot`.
 
-- German tax: 26.375% (KapESt + Soli), no church tax, €2,000 joint Sparerpauschbetrag, Aktienverlusttopf vs general loss pot, 30% Teilfreistellung for equity ETFs.
-- All money in EUR. Warnings never block anything; "do nothing" is the default action.
+- All money in EUR. "Block" is advice: the app cannot stop a trade in Scalable.
+- Simply Wall St has no API: its numbers are entered by hand and go stale after 45 days.
 - Single user; no sharing, no public endpoints.
-- Undecided: charts library; when themes (e.g. "AI bet") and correlation arrive; fundamentals scoring formula (Phase 2).
+- Every output ends with "Rule check against your own framework — not financial advice."
 
 ## Brand Commitments
 
@@ -49,9 +49,9 @@ The user's real transaction history (1,192 rows, 2022–2026, outside the repo),
 
 1. Honest over flattering: show what the numbers say about the user's own decisions, including bad news.
 2. After tax, in euros: every figure that matters for a decision includes fees and German tax.
-3. Suggest, never act: warnings and plans inform; the user decides and trades elsewhere.
+3. Rules, never orders: verdicts inform; the user decides and trades elsewhere.
 4. Explain every number: a suggestion always comes with its reason and the risk that would invalidate it.
-5. Cheap and calm: no noise, no alert floods, no running cost the returns can't justify.
+5. Cheap and calm: an email only when a rule breaks or clears, and a live check that lets the database sleep.
 
 ## Accessibility & Inclusion
 

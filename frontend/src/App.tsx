@@ -3,36 +3,28 @@ import { api } from './api'
 import { authEnabled, authHeader, signIn, signOut } from './auth'
 import { daysAgo, longDate, shortDateTime } from './format'
 import { useLoad } from './useLoad'
-import Overview from './screens/Overview'
+import Today from './screens/Today'
 import Holdings from './screens/Holdings'
-import AuditScreen from './screens/Audit'
-import PlanScreen from './screens/Plan'
-import Tax from './screens/Tax'
-import Uploads from './screens/Uploads'
+import Check from './screens/Check'
+import Inputs from './screens/Inputs'
+import Rules from './screens/Rules'
 import Analyze from './screens/Analyze'
-import JournalScreen from './screens/Journal'
-import Weekly from './screens/Weekly'
 import Ideas from './screens/Ideas'
-import Evidence from './screens/Evidence'
 
 const SCREENS = {
-  overview: { label: 'Overview', render: () => <Overview /> },
-  weekly: { label: 'This week', render: () => <Weekly /> },
+  today: { label: 'Today', render: () => <Today /> },
+  rules: { label: 'Rules', render: () => <Rules /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
-  analyze: { label: 'Analyze', render: () => <Analyze /> },
+  analyze: { label: 'Scores', render: () => <Analyze /> },
   ideas: { label: 'Ideas', render: () => <Ideas /> },
-  evidence: { label: 'Evidence', render: () => <Evidence /> },
-  audit: { label: 'Trading audit', render: () => <AuditScreen /> },
-  plan: { label: 'Monthly plan', render: () => <PlanScreen /> },
-  journal: { label: 'Journal', render: () => <JournalScreen /> },
-  tax: { label: 'Tax', render: () => <Tax /> },
-  uploads: { label: 'Uploads & settings', render: () => <Uploads /> },
+  check: { label: 'Check a trade', render: () => <Check /> },
+  inputs: { label: 'Inputs', render: () => <Inputs /> },
 } as const
 type ScreenId = keyof typeof SCREENS
 
 const fromHash = (): ScreenId => {
   const id = window.location.hash.slice(1).split('/')[0]
-  return id in SCREENS ? (id as ScreenId) : 'overview'
+  return id in SCREENS ? (id as ScreenId) : 'today'
 }
 
 function SignIn() {
@@ -40,8 +32,8 @@ function SignIn() {
     <main>
       <article className="lead" style={{ marginTop: 48 }}>
         <div>
-          <h2 className="headline">Sign in to see tonight's portfolio</h2>
-          <p className="deck">Your holdings, tax and warnings are private. Sign in with your account and authenticator code.</p>
+          <h2 className="headline">Sign in to see your portfolio rules</h2>
+          <p className="deck">Your holdings and rule checks are private. Sign in with your account and authenticator code.</p>
           <p><button className="button" onClick={() => signIn()}>Sign in</button></p>
         </div>
       </article>
@@ -96,7 +88,7 @@ function Signed({ canSignOut }: { canSignOut: boolean }) {
             {longDate(new Date().toISOString())}
             {upload ? <> · holdings from {shortDateTime(upload)}</> : null}
             {status.data?.stale ? (
-              <> · <a className="stale" href="#uploads">
+              <> · <a className="stale" href="#inputs">
                 {upload ? `${daysAgo(upload)} days old, upload a fresh export` : 'no export uploaded yet'}
               </a></>
             ) : null}

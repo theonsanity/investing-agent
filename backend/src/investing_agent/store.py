@@ -25,17 +25,6 @@ settings = sa.Table(
     sa.Column("value", sa.Text, nullable=False),
 )
 
-alert_steps = sa.Table(
-    "alert_steps", metadata,  # last ±threshold step alerted per holding (0 = back in range)
-    sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("step", sa.Integer, nullable=False),
-)
-
-alert_thresholds = sa.Table(
-    "alert_thresholds", metadata,  # per-stock alert step in %, overriding the default
-    sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("step", sa.Numeric, nullable=False),
-)
 
 uploads = sa.Table(
     "uploads", metadata,  # when each broker export was uploaded, for the staleness warning
@@ -60,42 +49,19 @@ market_fundamentals = sa.Table(
     sa.Column("data", sa.Text, nullable=False),
 )
 
-watchlist = sa.Table(
-    "watchlist", metadata,  # instruments followed without holding them
-    sa.Column("isin", sa.Text, primary_key=True),
-)
-
-recommendations = sa.Table(
-    "recommendations", metadata,  # the decision journal: what the agent recommended
-    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
-    sa.Column("month", sa.Text, nullable=False),  # "2025-06": one saved plan per month
-    sa.Column("on", sa.Date, nullable=False),
-    sa.Column("isin", sa.Text, nullable=False),
-    sa.Column("name", sa.Text, nullable=False),
-    sa.Column("side", sa.Text, nullable=False),  # buy | sell
-    sa.Column("amount", sa.Numeric, nullable=True),  # EUR, for buys
-    sa.Column("shares", sa.Numeric, nullable=True),  # for sells (trims)
-    sa.Column("status", sa.Text, nullable=False),  # open | ignored | modified (set by the investor)
-    sa.Column("note", sa.Text, nullable=False),
-)
-
-paper_start = sa.Table(
-    "paper_start", metadata,  # the real portfolio copied when the first plan was saved
-    sa.Column("id", sa.Integer, primary_key=True),  # always 1
-    sa.Column("on", sa.Date, nullable=False),
-)
-
-trend_state = sa.Table(
-    "trend_state", metadata,  # last evening's trend per scored stock, to notice turns
-    sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("trend", sa.Text, nullable=True),
-    sa.Column("strong_but_falling", sa.Boolean, nullable=False),
-)
 
 market_events = sa.Table(
     "market_events", metadata,  # earnings reports per instrument (JSON list), with the series
     sa.Column("isin", sa.Text, primary_key=True),
     sa.Column("events", sa.Text, nullable=False),
+)
+
+
+# --- Scores: the watchlist and the screener's universe. ---
+
+watchlist = sa.Table(
+    "watchlist", metadata,  # instruments followed without holding them
+    sa.Column("isin", sa.Text, primary_key=True),
 )
 
 instruments = sa.Table(
@@ -117,48 +83,74 @@ instruments = sa.Table(
     sa.Column("scored_on", sa.Date),
 )
 
-briefing_state = sa.Table(
-    "briefing_state", metadata,  # score and trend per stock at the last weekly briefing
+# --- Inputs for the 12 portfolio rules. Rules work on logical positions named by ticker. ---
+
+position_tickers = sa.Table(
+    "position_tickers", metadata,  # ISIN → logical position; NVIDIA's share and CDR share one
     sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("total", sa.Integer),
-    sa.Column("trend", sa.Text),
+    sa.Column("ticker", sa.Text, nullable=False),
 )
 
-briefings = sa.Table(
-    "briefings", metadata,  # the AI summary of each weekly briefing, for the dashboard
-    sa.Column("on", sa.Date, primary_key=True),
-    sa.Column("summary", sa.Text, nullable=False),
-    sa.Column("focus", sa.Text, nullable=False),  # JSON list
+profiles = sa.Table(
+    "profiles", metadata,  # per logical position: theme, sub-theme and country (R5–R7)
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("theme", sa.Text, nullable=False),
+    sa.Column("sub", sa.Text, nullable=False),
+    sa.Column("country", sa.Text, nullable=False),  # ISO 3166 alpha-2
+    sa.Column("speculative", sa.Boolean, nullable=False),  # forces the Speculative bucket
+    sa.Column("scalable_tag", sa.Text, nullable=True),  # the bucket tagged in Scalable
 )
 
-backtests = sa.Table(
-    "backtests", metadata,  # results of each run of the backtests, for the dashboard
-    sa.Column("run_on", sa.Date, primary_key=True),
-    sa.Column("results", sa.Text, nullable=False),  # JSON
+lookthrough = sa.Table(
+    "lookthrough", metadata,  # share of an ETF counted toward a theme (R5), 0–1
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("theme", sa.Text, primary_key=True),
+    sa.Column("weight", sa.Numeric, nullable=False),
 )
 
-running_costs = sa.Table(
-    "running_costs", metadata,  # what the account cost per calendar month, in EUR
-    sa.Column("month", sa.Date, primary_key=True),
-    sa.Column("eur", sa.Numeric, nullable=False),
+sws_values = sa.Table(
+    "sws_values", metadata,  # Simply Wall St numbers as entered, one row per pull
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("pulled_on", sa.Date, primary_key=True),
+    sa.Column("discount_pct", sa.Numeric, nullable=False),  # + = below fair value
+    sa.Column("growth_pct", sa.Numeric, nullable=False),  # forecast annual earnings growth
+    sa.Column("weekly_vol_pct", sa.Numeric, nullable=True),
+    sa.Column("health_score", sa.Integer, nullable=True),  # 0–6
+    sa.Column("future_score", sa.Integer, nullable=True),  # 0–6
+    sa.Column("analyst_count", sa.Integer, nullable=True),
+    sa.Column("profitable", sa.Boolean, nullable=True),
 )
 
-reviews = sa.Table(
-    "reviews", metadata,  # the annual reviews of the agent against the benchmark
-    sa.Column("end", sa.Date, primary_key=True),
-    sa.Column("verdict", sa.Text, nullable=False),
-    sa.Column("results", sa.Text, nullable=False),  # JSON
-    sa.Column("switch_off", sa.Boolean),  # the investor's decision; None: not decided
-)
-
-reported = sa.Table(
-    "reported", metadata,  # earnings reports already covered in a post-earnings email
+sws_snapshot = sa.Table(
+    "sws_snapshot", metadata,  # the latest row of an SWS portfolio export, per ISIN
     sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("on", sa.Date, primary_key=True),
+    sa.Column("pulled_on", sa.Date, nullable=False),
+    sa.Column("symbol", sa.Text, nullable=False),  # SWS's listing code, e.g. MSF, AMAD.F
+    sa.Column("company", sa.Text, nullable=False),
+    sa.Column("data", sa.Text, nullable=False),  # JSON: valuation, growth, snowflake, dividends
 )
 
-previewed = sa.Table(
-    "previewed", metadata,  # earnings reports already announced in a pre-earnings email
-    sa.Column("isin", sa.Text, primary_key=True),
-    sa.Column("on", sa.Date, primary_key=True),
+ratings = sa.Table(
+    "ratings", metadata,  # rating history: R9 needs the rating on the day of each buy
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("updated", sa.Date, primary_key=True),
+    sa.Column("rating", sa.Text, nullable=False),
+    sa.Column("note", sa.Text, nullable=False),
+)
+
+rule_state = sa.Table(
+    "rule_state", metadata,  # dates rules carry from one run to the next
+    sa.Column("rule_id", sa.Text, primary_key=True),
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("first_flagged", sa.Date, nullable=True),  # R3: under the minimum since
+    sa.Column("review_due", sa.Date, nullable=True),  # R8: written thesis review due by
+)  # R12 keeps its brake start as first_flagged under ticker "PORTFOLIO"
+
+roles_table = sa.Table(
+    "roles", metadata,  # each stock's role, changed only by a run of weekly scorings or by hand
+    sa.Column("ticker", sa.Text, primary_key=True),
+    sa.Column("role", sa.Text, nullable=True),  # in force
+    sa.Column("pending", sa.Text, nullable=True),  # a different role the scorings point to
+    sa.Column("streak", sa.Integer, nullable=False),  # weekly scorings in a row for `pending`
+    sa.Column("override", sa.Text, nullable=True),  # set by hand; wins over the data
 )

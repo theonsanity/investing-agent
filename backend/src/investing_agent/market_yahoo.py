@@ -119,6 +119,33 @@ class YahooMarket:
                 return cap / fx[max(fx)]
         return None
 
+    def live_prices(self, isins: Sequence[str]) -> dict[str, Decimal]:
+        """Yahoo's latest trade per ISIN, in EUR at the latest ECB rate. The listing is the
+        receipt's own, a US company's US line, otherwise the Xetra line. Unknown tickers are
+        looked up in OpenFIGI batches first: one lookup per ISIN would take minutes."""
+        unknown = [i for i in isins if i not in FIXED_TICKERS and i not in self._ticker_cache]
+        if unknown:
+            for isin, listing in self.describe(unknown).items():
+                self._ticker_cache[isin] = listing.tickers
+        prices: dict[str, Decimal] = {}
+        for isin in isins:
+            symbol = _live_symbol(isin, FIXED_TICKERS.get(isin) or self._ticker_cache.get(isin, ()))
+            if symbol is None:
+                continue
+            try:
+                info = yf.Ticker(symbol).fast_info
+                price, currency = _decimal(info["lastPrice"]), info["currency"]
+            except Exception as error:  # noqa: BLE001 - yfinance raises many kinds
+                log.warning("Yahoo live price for %s failed: %s", symbol, error)
+                continue
+            if price is None or price <= 0:
+                continue
+            if currency == "EUR":
+                prices[isin] = price
+            elif currency in ECB_RATES and (fx := self._per_eur(currency)):
+                prices[isin] = price / fx[max(fx)]
+        return prices
+
     def forget(self, isin: str) -> None:
         for cache in (self._ticker_cache, self._history_cache, self._earnings_cache,
                       self._sector_cache, self._fundamentals_cache):
@@ -271,6 +298,16 @@ def _primary_listing(isin: str, listings: dict[str, dict[date, Decimal]]) -> str
     return longest
 
 
+def _live_symbol(isin: str, tickers: Sequence[str]) -> str | None:
+    if not tickers:
+        return None
+    us = [t for t in tickers if _currency(t) == "USD"]
+    euro = [t for t in tickers if _currency(t) == "EUR"]
+    if isin.startswith("US") and us:
+        return us[0]
+    return (euro or list(tickers))[0]
+
+
 def _listing_tickers(data: list[dict[str, str]]) -> tuple[str, ...]:
     german = sorted({d["ticker"] + ".DE" for d in data if d.get("exchCode") == XETRA_COMPOSITE})
     us = sorted({d["ticker"].replace("/", "-") for d in data if d.get("exchCode") == "US"})
@@ -415,4 +452,5 @@ def _yahoo_fundamentals(ticker: yf.Ticker) -> Fundamentals | None:
         dividend_yield=rate / price if rate and price else None,
         dividends_per_share=dict(sorted(per_year.items())[-6:]),
         revenue_estimate_quarter=_quarter_revenue(ticker.revenue_estimate),
+        industry=info.get("industry"), country=info.get("country"),
     )

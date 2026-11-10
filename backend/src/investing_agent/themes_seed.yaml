@@ -1,0 +1,74 @@
+# Starting theme map, from the rules spec. Loaded once by POST /inputs/seed; after that the
+# Inputs screen is the source of truth (seeding never overwrites what is already there).
+#
+# Each stock is a logical position, named by its ticker. A holding's ISIN is matched to it by
+# `isins` (listed where the ISIN is known for sure) or by the US / Xetra ticker OpenFIGI
+# reports. Several ISINs can share one ticker: NVIDIA's share and its CDR count as one NVDA.
+
+stocks:
+  NVDA:      { theme: ai_infra, sub: gpu,        country: US, isins: [US67066G1040, CA67080A1093] }
+  MU:        { theme: ai_infra, sub: memory,     country: US }
+  000660.KS: { theme: ai_infra, sub: memory,     country: KR, isins: [US78392B1070] }  # SK Hynix GDR
+  SIMO:      { theme: ai_infra, sub: memory,     country: TW }
+  WDC:       { theme: ai_infra, sub: memory,     country: US }
+  TSM:       { theme: ai_infra, sub: foundry,    country: TW }
+  AVGO:      { theme: ai_infra, sub: asic,       country: US }
+  MRVL:      { theme: ai_infra, sub: asic,       country: US }
+  AMD:       { theme: ai_infra, sub: gpu,        country: US }
+  LRCX:      { theme: ai_infra, sub: equipment,  country: US }
+  CLS:       { theme: ai_infra, sub: servers,    country: CA }
+  VRT:       { theme: ai_infra, sub: power_cool, country: US }
+  STRL:      { theme: ai_infra, sub: dc_build,   country: US }
+  CIEN:      { theme: ai_infra, sub: optical,    country: US }
+  GLW:       { theme: ai_infra, sub: optical,    country: US }
+  ANET:      { theme: ai_infra, sub: networking, country: US }
+  APH:       { theme: ai_infra, sub: connectors, country: US }
+  ADI:       { theme: ai_infra, sub: analog,     country: US }
+  CRWV:      { theme: ai_infra, sub: gpu_cloud,  country: US, speculative: true }
+  AL2SI:     { theme: ai_infra, sub: servers,    country: FR, speculative: true, isins: [FR0013341781] }  # 2CRSi
+  ORCL:      { theme: ai_cloud, sub: cloud,      country: US }
+  CEG:       { theme: power,    sub: nuclear,    country: US }
+  0700.HK:   { theme: china_tech, sub: internet, country: CN, isins: [KYG875721634] }
+  BABA:      { theme: china_tech, sub: internet, country: CN }
+  1810.HK:   { theme: china_tech, sub: hardware, country: CN, isins: [KYG9830T1067] }
+  0939.HK:   { theme: china_fin,  sub: bank,     country: CN, isins: [CNE1000002H1] }
+  1211.HK:   { theme: china_ev,   sub: ev,       country: CN, isins: [CNE100000296] }
+  XPEV:      { theme: china_ev,   sub: ev,       country: CN, isins: [KYG982AW1003] }
+  LI:        { theme: china_ev,   sub: ev,       country: CN }
+  MNSO:      { theme: china_consumer, sub: retail, country: CN }
+  NVO:       { theme: healthcare, sub: pharma,   country: DK, isins: [DK0062498333] }  # Novo Nordisk B
+  RHM:       { theme: defense,    sub: defense,  country: DE, isins: [DE0007030009] }
+  # Holdings beyond the spec's map (added 2026-11-09). Hyperscalers share ai_cloud with
+  # Oracle; quantum and crypto are themes of their own.
+  NBIS:      { theme: ai_infra,   sub: gpu_cloud,    country: NL }  # Nebius
+  COHR:      { theme: ai_infra,   sub: optical,      country: US }  # Coherent
+  SMCI:      { theme: ai_infra,   sub: servers,      country: US }  # Super Micro
+  TTMI:      { theme: ai_infra,   sub: pcb,          country: US }  # TTM Technologies
+  GOOGL:     { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Alphabet
+  AMZN:      { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Amazon
+  MSFT:      { theme: ai_cloud,   sub: hyperscaler,  country: US }  # Microsoft
+  PLTR:      { theme: software,   sub: ai_software,  country: US }  # Palantir
+  CRM:       { theme: software,   sub: saas,         country: US }  # Salesforce
+  DDOG:      { theme: software,   sub: saas,         country: US }  # Datadog
+  APP:       { theme: software,   sub: adtech,       country: US }  # AppLovin
+  TTD:       { theme: software,   sub: adtech,       country: US }  # The Trade Desk
+  BSKZF:     { theme: software,   sub: video_commerce, country: SE }  # Bambuser
+  RDDT:      { theme: internet,   sub: social,       country: US }  # Reddit
+  SE:        { theme: internet,   sub: ecommerce,    country: SG }  # Sea Ltd
+  UBER:      { theme: internet,   sub: mobility,     country: US }  # Uber
+  QBTS:      { theme: quantum,    sub: quantum,      country: US }  # D-Wave
+  RGTI:      { theme: quantum,    sub: quantum,      country: US }  # Rigetti
+  MSTR:      { theme: crypto,     sub: bitcoin_treasury, country: US }  # Strategy
+  LLY:       { theme: healthcare, sub: pharma,       country: US }  # Eli Lilly
+  LULU:      { theme: consumer,   sub: apparel,      country: US }  # Lululemon
+  MVIS:      { theme: autotech,   sub: lidar,        country: US }  # MicroVision
+
+# ETFs: matched when every word of `match` is in the holding's name (as Scalable writes it). Look-through weights are estimates of the
+# share of each ETF that counts toward a theme (R5); edit them on the Inputs screen.
+etfs:
+  SEMI-ETF:     { match: "iShares MSCI Global Semiconductors", lookthrough: { ai_infra: 1.0 } }
+  AI-DATA-ETF:  { match: "Xtrackers Artificial Intelligence Big Data", lookthrough: { ai_infra: 0.5 } }
+  SP500-IT-ETF: { match: "iShares S&P 500 Information Technology", lookthrough: { ai_infra: 0.4 } }
+  ACWI-ETF:     { match: "SPDR MSCI All Country World Investable Market", lookthrough: { ai_infra: 0.08 } }
+  SP500-ETF:    { match: "iShares Core S&P 500",               lookthrough: { ai_infra: 0.12 } }
+  BLOCKCHAIN-ETF: { match: "Invesco CoinShares Global Blockchain", lookthrough: { crypto: 1.0 } }

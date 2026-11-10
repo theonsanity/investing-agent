@@ -1,79 +1,107 @@
 import { useMemo, useState } from 'react'
-import { api, type Position, type Risk, type Scored } from '../api'
-import { eur, pct } from '../format'
+import { api, ROLE_LABELS, STOCK_ROLES, ZONE_LABELS, type Review, type ReviewPosition, type Role } from '../api'
+import { eur, pct, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
+import { opinionText } from './SecondOpinion'
 
-type Column = 'name' | 'sector' | 'quantity' | 'value' | 'weight' | 'fromPeak'
-type Row = Position & { fromPeak: string | null; flags: string[] }
-
+type Column = 'ticker' | 'role' | 'signal' | 'theme' | 'value' | 'weight' | 'return_pct'
 const COLUMNS: { id: Column; label: string; numeric: boolean }[] = [
-  { id: 'name', label: 'Holding', numeric: false },
-  { id: 'sector', label: 'Sector', numeric: false },
-  { id: 'quantity', label: 'Shares', numeric: true },
+  { id: 'ticker', label: 'Position', numeric: false },
+  { id: 'role', label: 'Role', numeric: false },
+  { id: 'signal', label: 'Valuation signal', numeric: false },
+  { id: 'theme', label: 'Theme · country', numeric: false },
   { id: 'value', label: 'Value', numeric: true },
   { id: 'weight', label: 'Weight', numeric: true },
-  { id: 'fromPeak', label: 'From peak', numeric: true },
+  { id: 'return_pct', label: 'Against cost', numeric: true },
 ]
+const STATUS = { BREACH: '🔴', WARN: '🟡', OK: '🟢' } as const
+const ZONE_ORDER = { buy_zone: 0, fair: 1, expensive: 2, unknown: 3 } as const
 
-function rows(risk: Risk): Row[] {
-  return risk.positions.map((p) => {
-    const mine = risk.warnings.filter((w) => w.subject === p.name)
-    const recheck = mine.find((w) => w.kind === 'thesis_check')
-    return {
-      ...p,
-      fromPeak: recheck?.value ?? null,
-      flags: mine.map((w) => (w.kind === 'thesis_check' ? 'Re-check' : 'Over limit')),
-    }
-  })
+function RoleCell({ p, onChange }: { p: ReviewPosition; onChange: () => void }) {
+  const [busy, setBusy] = useState(false)
+  if (p.etf) return <span className="muted">ETF</span>
+  const set = async (value: string) => {
+    setBusy(true)
+    try { await api.setRole(p.ticker, (value || null) as Role | null); onChange() } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <select value={p.overridden ? p.role ?? '' : ''} disabled={busy} aria-label={`Role of ${p.ticker}`}
+        onChange={(e) => set(e.target.value)}>
+        <option value="">{p.role ? `${ROLE_LABELS[p.role]} (data)` : 'No data'}</option>
+        {STOCK_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]} (mine)</option>)}
+      </select>
+      {p.proposed_role && p.proposed_role !== p.role
+        ? <span className="isin" title="The latest scores point to this role. It takes over after 4 weekly scorings in a row, unless you set the role yourself.">
+          data says {ROLE_LABELS[p.proposed_role]}</span> : null}
+    </>
+  )
 }
 
-const TREND: Record<string, string> = { up: 'Up', down: 'Down', sideways: 'Sideways' }
+function SignalCell({ p }: { p: ReviewPosition }) {
+  const s = p.signal
+  if (!s) return <span className="muted">–</span>
+  const discount = s.discount_pct == null ? '' : Number(s.discount_pct) >= 0
+    ? `${pct(s.discount_pct)} below fair value` : `${pct(String(-Number(s.discount_pct)))} above fair value`
+  const both = opinionText(p)
+  return (
+    <span title={`${discount}${s.source === 'Yahoo' ? ' (analysts’ target; upload an SWS export on Inputs to use SWS)' : s.source === 'SWS' ? ' (SWS fair value)' : ''}${both ? `\n\n${both}` : ''}`}>
+      {ZONE_LABELS[s.zone]}
+      {s.falling ? <span className="neg"> ↘ falling</span> : null}
+      {s.source === 'Yahoo' ? <span className="isin">est.</span> : null}
+      {p.disagree ? <span className="neg" title="SWS and the analysts are 25 points or more apart on the price"> ⚠</span> : null}
+    </span>
+  )
+}
 
-function HoldingsTable({ risk, scores }: { risk: Risk; scores?: Scored[] }) {
-  const byIsin = new Map(scores?.map((s) => [s.isin, s]) ?? [])
+function reasons(data: Review, ticker: string): string {
+  const mine = data.findings.filter((f) => f.subject === ticker)
+  if (!mine.length) return 'No rule flags this position'
+  return mine.map((f) => `${f.status === 'BREACH' ? 'Breach' : 'Warning'} ${f.rule} ${f.name}: ${f.message}`).join('\n')
+}
+
+function Table({ data, reload }: { data: Review; reload: () => void }) {
   const [sort, setSort] = useState<{ by: Column; desc: boolean }>({ by: 'value', desc: true })
-  const sorted = useMemo(() => {
-    const all = rows(risk)
-    const key = (r: Row) => (sort.by === 'name' || sort.by === 'sector'
-      ? r[sort.by].toLowerCase() : Number(r[sort.by] ?? -Infinity))
-    return all.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (sort.desc ? -1 : 1))
-  }, [risk, sort])
+  const rows = useMemo(() => {
+    const key = (p: ReviewPosition): string | number => {
+      if (sort.by === 'signal') return p.signal ? ZONE_ORDER[p.signal.zone] : 9
+      if (sort.by === 'role') return p.role ?? 'zz'
+      const v = p[sort.by]
+      return COLUMNS.find((c) => c.id === sort.by)?.numeric ? Number(v ?? -Infinity) : String(v ?? '').toLowerCase()
+    }
+    return [...data.positions].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (sort.desc ? -1 : 1))
+  }, [data, sort])
 
   return (
     <table>
       <thead>
         <tr>
+          <th />
           {COLUMNS.map((c) => (
             <th key={c.id} className={c.numeric ? 'num' : undefined}
               aria-sort={sort.by === c.id ? (sort.desc ? 'descending' : 'ascending') : undefined}>
               <button onClick={() => setSort({ by: c.id, desc: sort.by === c.id ? !sort.desc : c.numeric })}>{c.label}</button>
             </th>
           ))}
-          <th className="num">Score</th>
-          <th>Trend</th>
-          <th />
         </tr>
       </thead>
       <tbody>
-        {sorted.map((r) => (
-          <tr key={r.isin}>
-            <td>{r.name}<span className="isin">{r.isin}</span></td>
-            <td className="muted">{r.sector}</td>
-            <td className="num">{r.quantity}</td>
-            <td className="num">{r.value == null ? <span className="muted">no price</span> : eur(r.value)}</td>
-            <td className="num">{pct(r.weight)}</td>
-            <td className={`num ${r.fromPeak ? 'neg' : 'muted'}`}>{r.fromPeak ? pct(r.fromPeak) : '–'}</td>
-            <td className="num">{(() => {
-              const s = byIsin.get(r.isin)
-              if (!s) return <span className="muted">–</span>
-              return <a href={`#analyze/${r.isin}`} className={s.gate === 'fail' ? 'neg' : undefined}>
-                {s.gate === 'not_enough_data' ? 'n/a' : `${s.total}/30`}</a>
-            })()}</td>
-            <td className={byIsin.get(r.isin)?.trend === 'down' ? 'neg' : byIsin.get(r.isin)?.trend === 'up' ? 'pos' : 'muted'}>
-              {TREND[byIsin.get(r.isin)?.trend ?? ''] ?? '–'}
+        {rows.map((p) => (
+          <tr key={p.ticker}>
+            <td title={reasons(data, p.ticker)}>
+              {p.status === 'OK' ? STATUS.OK : <a href="#today" className="plain">{STATUS[p.status]}</a>}
             </td>
-            <td>{r.flags.map((f) => <span key={f} className={`tag ${f === 'Over limit' ? 'limit' : ''}`}>{f}</span>)}</td>
+            <td>
+              <strong>{p.ticker}</strong> <span className="muted">{p.name !== p.ticker ? p.name : ''}</span>
+              {p.isins.length > 1 ? <span className="isin">{p.isins.length} listings</span> : null}
+            </td>
+            <td className="nowrap"><RoleCell p={p} onChange={reload} /></td>
+            <td className="nowrap"><SignalCell p={p} /></td>
+            <td className="muted">{p.etf ? 'ETF' : p.theme ? `${p.theme} / ${p.sub} · ${p.country}` : '–'}</td>
+            <td className="num">{p.value == null ? <span className="muted">no price</span> : eur(p.value)}</td>
+            <td className="num">{pct(p.weight)}</td>
+            <td className={`num ${tone(p.return_pct) ?? ''}`}>{pct(p.return_pct, true)}</td>
           </tr>
         ))}
       </tbody>
@@ -81,54 +109,32 @@ function HoldingsTable({ risk, scores }: { risk: Risk; scores?: Scored[] }) {
   )
 }
 
-function Sectors({ risk }: { risk: Risk }) {
-  const limit = Number(risk.warnings.find((w) => w.kind === 'sector_limit')?.limit ?? 35)
-  const top = Math.max(...risk.sectors.map((s) => Number(s.weight)), limit)
-  return (
-    <table>
-      <thead><tr><th>Sector</th><th className="num">Weight</th><th style={{ width: '45%' }}>Share, against your {pct(String(limit))} line</th></tr></thead>
-      <tbody>
-        {risk.sectors.map((s) => {
-          const over = s.sector !== 'Diversified (ETFs)' && Number(s.weight) > limit
-          return (
-            <tr key={s.sector}>
-              <td>{s.sector}</td>
-              <td className={`num ${over ? 'neg' : ''}`}>{pct(s.weight)}</td>
-              <td>
-                <div style={{ position: 'relative' }}>
-                  <div className={`bar ${over ? 'over' : ''}`} style={{ width: `${(Number(s.weight) / top) * 100}%` }} />
-                  <div aria-hidden style={{ position: 'absolute', top: -4, bottom: -4, left: `${(limit / top) * 100}%`, borderLeft: '1px dashed var(--ink-2)' }} />
-                </div>
-              </td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
-  )
-}
-
 export default function Holdings() {
-  const risk = useLoad(api.risk)
-  const scores = useLoad(api.scores)
+  const review = useLoad(api.review)
   return (
-    <State of={risk} what="your holdings">
+    <State of={review} what="your holdings">
       {(data) => (
-        <>
-          <section style={{ marginTop: 0 }}>
-            <div className="section-head">
-              <h2>Holdings</h2>
-              <span className="count">{data.positions.length} positions · {eur(data.total_value)}</span>
-            </div>
-            <p className="note">ETFs are exempt from the single-stock limit because they are already spread out. "From peak" shows only for holdings past your re-check line.</p>
-            <HoldingsTable risk={data} scores={scores.data} />
-          </section>
-          <section>
-            <div className="section-head"><h2>Sectors</h2><span className="count">by value</span></div>
-            <p className="note">Sector ETFs count as diversified for now, so real exposure to one theme can be higher than shown.</p>
-            <Sectors risk={data} />
-          </section>
-        </>
+        <section style={{ marginTop: 0 }}>
+          <div className="section-head">
+            <h2>Holdings</h2>
+            <span className="count">{data.positions.length} positions · {eur(data.total)}</span>
+          </div>
+          <p className="note">
+            <strong>Role</strong> is what kind of company it is, decided from its score and earnings history; it sets the
+            position's largest size and only changes after 4 weekly scorings agree. Pick a role to set it yourself.
+            The <strong>valuation signal</strong> says whether now is a time to add: the discount to fair value (your SWS
+            numbers, else the analysts' target, marked est.) and whether the price trend is falling.
+          </p>
+          <p className="note legend">
+            The circle is the position's rule status: 🟢 no rule flags it · 🟡 a warning (allowed, but no new money for
+            now) · 🔴 a breach (the rule asks you to act). Hover a circle for the reason, or open Today for all of them.
+            It counts rules about the stock itself (size, cost, trades); theme and country caps show on Today.
+            <br />"Against cost" is today's value against what you paid on average, fees included. "est." means the
+            number comes from Yahoo (analysts' target), not SWS. ⚠ means SWS and the analysts are 25 points or more
+            apart on the price; hover the signal to see both.
+          </p>
+          <Table data={data} reload={review.reload} />
+        </section>
       )}
     </State>
   )

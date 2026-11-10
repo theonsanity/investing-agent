@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
 from mangum import Mangum
 
-from investing_agent import earnings
-from investing_agent.analyst import BedrockAnalyst
-from investing_agent.app import create_app
-from investing_agent.costs import CostExplorer
+from investing_agent.app import DB_FREE_JOBS, create_app
 from investing_agent.config import berlin_now, edgar_from_env, engine_from_env, mailer_from_env
+from investing_agent.live import blobs_from_env
 from investing_agent.market_yahoo import YahooMarket
 from investing_agent.store import metadata
 from investing_agent.venues import ScalableVenues
@@ -22,7 +19,8 @@ _engine = engine_from_env()
 
 
 def _refresh_in_background() -> None:
-    """After an upload: fetch prices and fundamentals for any new stocks without waiting."""
+    """After an upload: fetch prices for any new stocks, match them to tickers and rewrite
+    the live check's snapshot, without waiting."""
     import json
     import os
 
@@ -30,38 +28,11 @@ def _refresh_in_background() -> None:
 
     if name := os.environ.get("JOBS_FUNCTION_NAME"):
         boto3.client("lambda").invoke(FunctionName=name, InvocationType="Event", Payload=json.dumps(
-            {"jobs": ["refresh-market", "refresh-fundamentals"]}))
-
-
-def _switch_watcher(start: datetime | None) -> None:
-    """Disable the earnings watcher's schedule (None), or enable it with the UTC moment its
-    checks begin in its input. UpdateSchedule replaces the whole definition, so the current
-    one is read and sent back with only the state and input changed."""
-    import json
-    import os
-
-    import boto3
-
-    if not (name := os.environ.get("WATCHER_SCHEDULE")):
-        return
-    client = boto3.client("scheduler")
-    current = client.get_schedule(Name=name)
-    state = "DISABLED" if start is None else "ENABLED"
-    payload: dict[str, Any] = {"jobs": ["earnings-watch"]}
-    if start is not None:
-        payload["from"] = start.isoformat()
-    target = {**current["Target"], "Input": json.dumps(payload)}
-    if current["State"] == state and (start is None or current["Target"].get("Input") == target["Input"]):
-        return
-    keep = ("GroupName", "ScheduleExpression", "ScheduleExpressionTimezone", "FlexibleTimeWindow",
-            "Description", "StartDate", "EndDate", "KmsKeyArn", "ActionAfterCompletion")
-    client.update_schedule(Name=name, State=state, Target=target,
-                           **{k: current[k] for k in keep if k in current})
+            {"jobs": ["refresh-market", "match-tickers", "snapshot"]}))
 
 
 app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,
-                 _refresh_in_background, analyst=BedrockAnalyst(), switch_watcher=_switch_watcher,
-                 venues=ScalableVenues(), costs=CostExplorer())
+                 _refresh_in_background, blobs=blobs_from_env(), venues=ScalableVenues())
 _handler = Mangum(app, api_gateway_base_path="/api", lifespan="off")
 _awake_until = 0.0
 _schema_ready = False
@@ -96,11 +67,12 @@ def api(event: dict[str, Any], context: object) -> dict[str, Any]:
 
 
 def jobs(event: dict[str, Any], _context: object) -> dict[str, Any]:
-    """Scheduler entry point: {"jobs": ["refresh-market", "price-alerts"]} runs them in order."""
-    if earnings.too_early(event.get("from"), datetime.now(UTC).replace(tzinfo=None)):
-        return {"waiting until": event["from"]}
-    _wake(patience=120)
+    """Scheduler entry point: {"jobs": ["refresh-market", "evening-check"]} runs them in
+    order. The live check runs without waking the database."""
+    names = event.get("jobs", [])
+    if not set(names) <= DB_FREE_JOBS:
+        _wake(patience=120)
     results: dict[str, Any] = {}
-    for name in event.get("jobs", []):
+    for name in names:
         results[name] = app.state.jobs[name]()
     return results

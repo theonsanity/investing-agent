@@ -1,46 +1,66 @@
 # Investing Agent
 
-A personal investment co-pilot for one private investor in Germany using Scalable Capital. It shows your real portfolio after German tax, tests your habits against simply holding an MSCI World ETF, and suggests what to do with next month's cash.
+A personal portfolio rules agent for one private investor in Germany using Scalable Capital. It checks the portfolio against 12 fixed rules for sizing, concentration, selling discipline and drawdown, checks a trade before you place it, and emails you as soon as a price move breaks a rule. It also scores your stocks, your watchlist and the whole market on five categories, and suggests the best-scoring stocks you don't own yet.
 
-It only advises. It never trades, and warnings never block anything.
+It only advises. It never trades. "Block" means "don't place this trade", but the app cannot stop you in Scalable.
 
 **Live app:** https://d12ghawc7agp60.cloudfront.net/ (sign in with your account and authenticator code)
 
 ## How to use it
 
-1. **Upload your trades.** In the Scalable app, export your broker transactions as CSV, then upload the file under **Uploads & settings**. Upload the whole history each time; trades already uploaded are skipped. The app tells you when your export is getting old.
-2. **Set your limits.** On the same screen, set your Sparerpauschbetrag, single-stock and sector limits, drawdown warnings and price alert step.
-3. **Check in.** Start on **Overview** in the evening, or read **This week** at the weekend.
-4. **Plan new cash each month.** Enter the amount under **Monthly plan** and save the plan. Saving starts the journal and the paper portfolio.
-5. **Make your trades in Scalable, then upload a fresh export.**
+1. **Upload your trades.** In the Scalable app, export your broker transactions as CSV, then upload it under **Inputs**. Upload the whole history each time; trades already uploaded are skipped.
+2. **Nothing to map.** Each holding gets its ticker, theme, country and role automatically after an upload and every evening.
+3. **Optionally enter SWS numbers and ratings** on **Inputs**. Simply Wall St discounts sharpen the valuation signal (otherwise the analysts' target from Yahoo is used); a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
+4. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
+5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
+6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend). **Ideas** lists suggestions and the whole market by score.
+7. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
 
-## Features
+## The 12 rules
 
-### Screens
-
-| Screen | What it does |
+| Rule | What it checks |
 |---|---|
-| **Overview** | Your portfolio, warnings about your limits, how you compare with the ETF, and stocks worth re-checking |
-| **This week** | Reports, score and trend changes, limits crossed, and next week's earnings |
-| **Holdings** | Every position, with its weight against your limits and its fall from peak |
-| **Analyze** | Look up any stock by ISIN for its scores and trend, add it to your watchlist, and rank your stocks and watchlist by score |
-| **Ideas** | Candidates from every stock of €1 billion or more tradable on Scalable, rescored each Saturday |
-| **Evidence** | Backtests of two beliefs: that strong stocks recover after a dip, and after falling on results |
-| **Trading audit** | Whether your trading habits have paid, compared with holding or buying the ETF |
-| **Monthly plan** | Where new cash could go inside your limits, and any stocks to trim, with the tax due if sold |
-| **Journal** | Saved recommendations, your real portfolio against the ETF and a paper portfolio, and the annual review |
-| **Tax** | Gains worked out first in first out, the Sparerpauschbetrag used, and loss pots, to compare with your bank's Steuerbescheinigung |
-| **Uploads & settings** | CSV upload, your limits and your tax allowance |
+| R1 | Position size against its bucket's maximum, scaled down for high SWS weekly volatility |
+| R2 | One stock above 8% (no new money) or 10% (trim back to 8%) |
+| R3 | A stock under €500 (build or exit within 90 days) |
+| R4 | More than 40 single stocks (a new stock needs a sale) |
+| R5 / R6 / R7 | Theme above 35%, sub-theme above 15%, non-US country above 12% (warnings from 30%, 12%, 10%). ETFs count by look-through weights |
+| R8 | A stock −25% against cost needs a written review within 7 days; −40% without a fresh note, or −50% if speculative, says exit |
+| R9 | No buying a name rated Sell, Strong Sell or Avoid |
+| R10 | Selling within 30 days of buying, or buying back within 30 days of selling out |
+| R11 | A new position starts with ⅓ of its target size; the second third after an earnings report; adding below cost needs fresh SWS numbers |
+| R12 | 15% below the peak: new money only into ETFs and Deep Value until back above −5% |
 
-### Emails and scheduled jobs
+Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml).
 
-All times are Berlin time.
+## Roles and the valuation signal
 
-- **Weekday evenings, 22:30:** refreshes prices, then sends price alerts and pre-earnings emails.
-- **Results days:** checks every 5 minutes during US reporting hours and emails you after results come out. This only runs on days when a holding or watchlist stock reports.
-- **Saturdays, 08:00:** runs a full refresh and sends the weekly briefing. The whole-market screener is rescored overnight beforehand.
+Each stock gets a **role** from its score (value, growth, past performance, health and dividends, 0–6 points each) and its earnings history. The first match wins:
 
-Stock commentary comes from an AI analyst (Claude on Amazon Bedrock). Budget alarms email you if running costs get too high.
+| Role | When | Largest position | Share of portfolio |
+|---|---|---|---|
+| ⚡ Speculative | Fails the quality gate (under 12 of 30, or health under 2) | €500 | up to 5% |
+| 🔄 Cyclical | Revenue fell over 15% while operating profit fell over half in one year, or memory and chip-equipment makers | €1,200 | up to 15% |
+| 🏛 Compounder | Health and past performance 4+ and a total of 20+ | €3,000 | 35–45% |
+| 🚀 Growth | Growth 4+ | €1,500 | 15–20% |
+| 🧱 Value | Value 4+ and growth 3 or less | €1,200 | up to 10% |
+| 🔵 Steady | The rest that passes the gate | €900 | up to 10% |
+| ETF | — | — | 15–25% |
+
+A role changes only when the weekly scores point to a new one 4 weeks in a row (you get an email). Set a role yourself on **Holdings** to override it.
+
+The **valuation signal** says whether now is a time to add: 🟢 buy zone (20%+ below fair value), ⚪ fair, 🔴 expensive, and ↘ when the price trend is falling. Fair value is your SWS number, otherwise the analysts' mean target. Check a trade warns when you add to an expensive or falling stock.
+
+## Alerts
+
+All times are Berlin time, Monday to Friday. These are the only emails the app sends.
+
+- **Every 5 minutes, 09:00–22:00:** a live check with Yahoo quotes on the rules prices can break (R1, R2, R5–R8, R12). You get an email as soon as one breaks or gets worse. Each rule and stock emails at most once until it clears. US prices are near real time; some European quotes lag up to about 15 minutes. This check never wakes the database.
+- **22:30:** closing prices, all 12 rules, and an email with anything new and anything that cleared.
+
+Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
+
+Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night, and your holdings' and watchlist's company data and roles on Saturday at 08:00.
 
 Prices are daily closes in euros from Yahoo Finance, so totals can differ from Scalable's live prices. US companies use their US listing, converted at the ECB rate. SK Hynix GDR is priced from Frankfurt, and NVIDIA CDR from Toronto, converted from Canadian dollars.
 
@@ -81,5 +101,6 @@ cd infra && npm install && npm run build:lambda && npm run build:web && npx cdk 
 ## More detail
 
 - Product summary: [PRODUCT.md](PRODUCT.md)
-- Concept: [docs/CONCEPT.md](docs/CONCEPT.md)
+- Concept (the earlier, broader app): [docs/CONCEPT.md](docs/CONCEPT.md)
+- Plan for the rules app: [.scratch/rules-agent/spec.md](.scratch/rules-agent/spec.md)
 - Design system: [DESIGN.md](DESIGN.md)

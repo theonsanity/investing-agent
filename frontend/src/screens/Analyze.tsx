@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { api, type Report, type Scored } from '../api'
+import { api, ROLE_LABELS, type Report, type Role, type Scored } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
-import { AXIS_LABELS } from '../format'
+import { AXIS_LABELS, pct } from '../format'
+import { opinionText, SwsCell } from './SecondOpinion'
 import { Snowflake } from './Snowflake'
 
 const GATE: Record<Scored['gate'], string> = {
@@ -86,6 +87,11 @@ function ReportView({ isin, onWatchChange }: { isin: string; onWatchChange: () =
 
 export default function Analyze() {
   const scores = useLoad(api.scores)
+  const review = useLoad(api.review)
+  const roleOf = (r: Scored): { role: Role | null; mine: boolean } => {
+    const held = review.data?.positions.find((p) => p.isins.includes(r.isin))
+    return held ? { role: held.role, mine: true } : { role: r.proposed_role ?? null, mine: false }
+  }
   const fromHash = () => decodeURIComponent(window.location.hash.split('/')[1] ?? '')
   const [isin, setIsin] = useState(fromHash)
   const [input, setInput] = useState('')
@@ -114,25 +120,57 @@ export default function Analyze() {
           <h2>Your stocks and watchlist by score</h2>
           <span className="count">quality gate: 12 of 30, and health 2 of 6</span>
         </div>
+        <p className="note">
+          Each category scores 0–6 from Yahoo company data, one point per check passed: <strong>value</strong> (P/E
+          against its history and sector, price to cash flow, PEG, EV/EBITDA, the analysts' target),
+          <strong>growth</strong> (forecast and 3-year growth of revenue and earnings, widening margins),
+          <strong>past</strong> (rising earnings, returns on equity and capital, years in profit, margins, cash flow),
+          <strong>health</strong> (debt against earnings, current ratio, interest cover, falling debt, dilution) and
+          <strong>dividends</strong>.
+          Score is the total out of 30; a stock below 12, or below 2 for health, fails the quality gate (shown red) and
+          becomes ⚡ Speculative. Trend compares the price with its 50- and 200-day averages. "Buy when it turns" marks
+          a strong stock whose trend is still down. Role is the one in force for your holdings; "if bought" is what the
+          data would give a watchlist stock. Click a stock for every check behind its score.
+        </p>
+        <p className="note legend">
+          <strong>Rank</strong> sorts the list: the score plus a valuation bonus, +2 when the price is 20% or more below
+          fair value, +1 at 10%, −2 when it is above fair value (SWS's fair value, else the analysts' target, marked est.).
+          <strong> SWS</strong> is Simply Wall St's snowflake total out of 30, from your latest SWS export (Inputs); ⚠ marks
+          a gap of 6 points or more to the app's score, or SWS and the analysts 25 points apart on the price. Hover for details.
+        </p>
         <State of={scores} what="scores">
           {(rows) => (
             <table>
               <thead>
                 <tr>
-                  <th>Stock</th><th>Sector</th><th className="num">Score</th>
+                  <th>Stock</th><th>Sector</th><th>Role</th><th className="num">Rank</th><th className="num">Score</th>
                   <th className="num">Value</th><th className="num">Growth</th><th className="num">Past</th>
-                  <th className="num">Health</th><th className="num">Dividends</th><th>Trend</th><th />
+                  <th className="num">Health</th><th className="num">Dividends</th><th className="num">SWS</th>
+                  <th className="num">Below fair value</th><th>Trend</th><th />
                 </tr>
               </thead>
               <tbody>
-                {[...rows].sort((a, b) => b.total - a.total).map((r) => (
+                {[...rows].sort((a, b) => (b.rank ?? b.total) - (a.rank ?? a.total) || b.total - a.total).map((r) => (
                   <tr key={r.isin}>
                     <td><a href={`#analyze/${r.isin}`}>{r.name}</a>{r.held ? null : <span className="isin">watchlist</span>}</td>
                     <td className="muted">{r.sector ?? '–'}</td>
+                    <td className="nowrap">{(() => {
+                      const { role, mine } = roleOf(r)
+                      return role ? <>{ROLE_LABELS[role]}{mine ? null : <span className="isin">if bought</span>}</> : <span className="muted">–</span>
+                    })()}</td>
+                    <td className="num" title={r.rank_bonus ? `Score ${r.total} ${r.rank_bonus > 0 ? '+' : '−'} ${Math.abs(r.rank_bonus)} for the discount to fair value (${r.rank_source})` : `Score ${r.total}, no valuation bonus`}>
+                      <strong>{r.rank ?? r.total}</strong>{r.rank_bonus ? <span className={r.rank_bonus > 0 ? 'pos' : 'neg'}> {r.rank_bonus > 0 ? '+' : '−'}{Math.abs(r.rank_bonus)}</span> : null}
+                    </td>
                     <td className="num"><ScoreCell row={r} /></td>
                     {(['value', 'growth', 'past', 'health', 'dividends'] as const).map((a) => (
                       <td key={a} className={`num ${a === 'health' && r.axes.health < 2 && r.gate !== 'not_enough_data' ? 'neg' : ''}`}>{r.axes[a]}</td>
                     ))}
+                    <td className="num"><SwsCell row={r} appTotal={r.total} /></td>
+                    <td className="num nowrap" title={opinionText(r)}>
+                      {r.sws?.discount_pct != null ? <span className={Number(r.sws.discount_pct) < 0 ? 'neg' : undefined}>{pct(r.sws.discount_pct)}</span>
+                        : r.analyst_discount_pct != null ? <span className="muted">{pct(r.analyst_discount_pct)} <span className="isin">est.</span></span> : <span className="muted">–</span>}
+                      {r.disagree ? ' ⚠' : ''}
+                    </td>
                     <td className={r.trend === 'down' ? 'neg' : r.trend === 'up' ? 'pos' : 'muted'}>{r.trend ? TREND[r.trend] : '–'}</td>
                     <td>{r.flags.includes('strong_but_falling') ? <span className="tag">Buy when it turns</span> : null}</td>
                   </tr>

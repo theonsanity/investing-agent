@@ -76,6 +76,10 @@ class StoredMarket:
     def market_cap(self, isin: str) -> Decimal | None:
         return self.source.market_cap(isin)
 
+    def live_prices(self, isins: Sequence[str]) -> dict[str, Decimal]:
+        """Read fresh from the source: live quotes are never stored."""
+        return self.source.live_prices(isins)
+
     def forget(self, isin: str) -> None:
         self.source.forget(isin)
 
@@ -204,4 +208,5 @@ def _from_json(text: str) -> Fundamentals | None:
         dividend_yield=number(raw["dividend_yield"]),
         dividends_per_share={int(y): Decimal(v) for y, v in raw["dividends_per_share"].items()},
         revenue_estimate_quarter=number(raw.get("revenue_estimate_quarter")),
+        industry=raw.get("industry"), country=raw.get("country"),
     )

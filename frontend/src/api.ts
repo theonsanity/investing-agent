@@ -2,121 +2,109 @@ import { authHeader } from './auth'
 
 // Typed access to the FastAPI backend (proxied under /api in development).
 
-export type Warning = { kind: string; subject: string; value: string; limit: string }
-export type Position = {
-  isin: string; name: string; asset: 'stock' | 'equity_etf'; sector: string; quantity: string
-  value: string | null; weight: string | null
+export type Status = 'OK' | 'WARN' | 'BREACH'
+export type Role = 'Compounder' | 'Growth' | 'Cyclical' | 'Value' | 'Steady' | 'Speculative' | 'ETF'
+export const STOCK_ROLES: Role[] = ['Compounder', 'Growth', 'Cyclical', 'Value', 'Steady', 'Speculative']
+export const ROLE_LABELS: Record<string, string> = {
+  Compounder: '🏛 Compounder', Growth: '🚀 Growth', Cyclical: '🔄 Cyclical', Value: '🧱 Value',
+  Steady: '🔵 Steady', Speculative: '⚡ Speculative', ETF: 'ETF', Unclassified: 'Unclassified',
 }
-export type Sale = {
-  on: string; isin: string; name: string; quantity: string
-  proceeds: string; gain: string; taxable_gain: string
+export type Zone = 'buy_zone' | 'fair' | 'expensive' | 'unknown'
+export const ZONE_LABELS: Record<Zone, string> = {
+  buy_zone: '🟢 Buy zone', fair: '⚪ Fair', expensive: '🔴 Expensive', unknown: '– No data',
 }
-export type Risk = {
-  total_value: string; positions: Position[]; sectors: { sector: string; weight: string }[]
-  drawdown: string | null; defensive: boolean; warnings: Warning[]
+export type Signal = { zone: Zone; discount_pct: string | null; falling: boolean; source: 'SWS' | 'Yahoo' | null }
+export const RATINGS = ['Strong Buy', 'Buy', 'Accumulate', 'Hold', 'Wait', 'Sell', 'Strong Sell', 'Avoid'] as const
+
+export type SwsView = {
+  symbol: string; pulled_on: string; stale: boolean; discount_pct: string | null
+  snowflake: { value: number; future: number; past: number; health: number; dividends: number }
+  total: number; growth_pct: string | null; pe: string | null; forward_pe: string | null
+  dividend_yield_pct: string | null; ex_dividend: string | null; pay_date: string | null
 }
-export type Status = { last_upload: string | null; stale: boolean }
-export type YearTax = {
-  year: string; taxable: string; allowance_used: string; tax_due: string
-  stock_losses_carried: string; general_losses_carried: string
-  stock_gains: string; capital_income: string
+// SWS's view of a company next to the analysts' (Yahoo), from the latest SWS export
+export type SecondOpinion = { sws?: SwsView | null; analyst_discount_pct?: string | null; disagree?: boolean }
+export type SwsExportResult = {
+  matched: number; rules_numbers: number; funds_skipped: number; unmatched: string[]; missing: string[]
 }
-export type Habit = {
-  side: 'buy' | 'sell'; trigger: string; trades: number; judged: number
-  hit_rate: string | null; average_edge: string | null
+
+export type Finding = {
+  rule: string; name: string; status: Status; subject: string; message: string
+  measured: string | null; threshold: string | null; unit: '%' | 'EUR' | 'count'; new: boolean | null
 }
-export type AuditedTrade = {
-  on: string; isin: string; name: string; side: 'buy' | 'sell'; trigger: string
-  move_before: string | null; after_90_days: string | null
-  benchmark_after_90_days: string | null; edge: string | null
+export type ReviewPosition = {
+  ticker: string; name: string; isins: string[]; etf: boolean; value: string | null; weight: string | null
+  cost: string | null; return_pct: string | null
+  role: Role | null; proposed_role: Role | null; overridden: boolean; signal: Signal | null
+  theme: string | null; sub: string | null; country: string | null; status: Status
+  sws_pulled_on: string | null; stale: boolean
+} & SecondOpinion
+export type Share = { name: string; pct: string }
+export type Review = {
+  as_of: string; priced_at: string | null; total: string; drawdown: string | null; brake_since: string | null
+  counts: { BREACH: number; WARN: number }; findings: Finding[]; positions: ReviewPosition[]
+  allocation: {
+    role: string; label: string; value: string; pct: string
+    min_pct: string | null; max_pct: string | null; drift: boolean
+  }[]
+  themes: Share[]; subthemes: Share[]; countries: Share[]
+  stale_sws: string[]; lookthrough: Record<string, Record<string, string>>; footer: string
 }
-export type Audit = { summary: Habit[]; trades: AuditedTrade[] }
-export type Trim = { name: string; shares: string; proceeds: string; tax_due: string; net_proceeds: string }
-export type Plan = {
-  etf: string; stocks: string; etf_target: string; eligible_stocks: string[]
-  trims: Trim[]; reasons: string[]
+export type TradeCheck = {
+  verdict: 'PASS' | 'WARN' | 'BLOCK'; side: 'buy' | 'sell'; ticker: string; size: string; fired: Finding[]
+  position_value: string; weight: string; role: Role | null; role_label: string | null
+  signal: Zone | null; falling: boolean
+  theme: string | null; theme_pct: string | null; max_pass: string | null
+  sale: { proceeds: string; gain: string; tax_due: string; net_proceeds: string } | null
+  priced_at: string | null; footer: string
 }
-export type Settings = {
-  sparerpauschbetrag: string; benchmark_isin: string; position_limit: string
-  sector_limit: string; thesis_check: string; drawdown_warning: string
-  drawdown_limit: string; alert_step: string; alert_reference: 'buy_price' | 'previous_close'
-  trade_fee: string
+export type Profile = { ticker: string; theme: string; sub: string; country: string; speculative: boolean }
+export type SwsValues = {
+  ticker: string; pulled_on: string; discount_pct: string; growth_pct: string; weekly_vol_pct: string | null
+  health_score: number | null; future_score: number | null; analyst_count: number | null
+  profitable: boolean | null; stale: boolean
 }
+export type Inputs = {
+  thresholds: Record<string, unknown>
+  positions: { isin: string; name: string; ticker: string | null; etf: boolean; mapped: boolean }[]
+  profiles: Profile[]; lookthrough: Record<string, Record<string, string>>
+  sws: SwsValues[]; ratings: { ticker: string; rating: string; updated: string; note: string }[]
+  sws_export: { companies: number; pulled_on: string | null; stale: boolean }
+}
+export type SeedResult = {
+  matched: Record<string, string>
+  needs_profile: { isin: string; name: string; ticker: string }[]
+  unmatched: { isin: string; name: string }[]
+}
+export type Performance = { contributions: string; value: string; benchmark: { isin: string; value: string | null } }
+export type UploadStatus = { last_upload: string | null; stale: boolean }
+export type Settings = { sparerpauschbetrag: string; benchmark_isin: string }
+export type ImportResult = {
+  new: number; duplicates: number; ignored: number
+  rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
+}
+
 export type Axes = { value: number; growth: number; past: number; health: number; dividends: number }
-export type Check = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
+export type ScoreCheck = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
 export type Scored = {
   isin: string; name: string; sector: string | null; held: boolean; axes: Axes
   total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
-  trend: 'up' | 'down' | 'sideways' | null; flags: string[]
-}
+  trend: 'up' | 'down' | 'sideways' | null; flags: string[]; proposed_role?: Role | null
+  rank?: number; rank_bonus?: number; rank_source?: 'SWS' | 'analysts' | null
+} & SecondOpinion
 export type Screened = {
   isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
   total: number; gate: Scored['gate']; trend: Scored['trend']; axes: Axes | null; scored_on: string
   held: boolean; watched: boolean
 }
-export type Report = Scored & { checks: Check[] }
-export type JournalEntry = {
-  id: number; on: string; isin: string; name: string; side: 'buy' | 'sell'
-  amount: string | null; shares: string | null
-  status: 'open' | 'followed' | 'ignored' | 'modified'; followed_on: string | null; note: string
+export type Report = Scored & { checks: ScoreCheck[] }
+export type SwsIdeas = {
+  ideas: Screened[]; in_sws: string[]; imported_on: string | null; scored_on: string | null
+  add: string[]; remove: { isin: string; name: string }[]; due: boolean
 }
-export type OwnIdea = { on: string; isin: string; name: string; side: 'buy' | 'sell'; shares: string; price: string }
-export type Journal = { since: string | null; recommendations: JournalEntry[]; own_ideas: OwnIdea[] }
-export type Performance = {
-  contributions: string
-  real: { securities: string; cash: string; value: string }
-  benchmark: { isin: string; value: string | null }
-  paper: { since: string; value: string } | null
-}
-export type Briefing = {
-  week: { start: string; end: string }
-  value: string
-  change: string | null
-  change_pct: string | null
-  benchmark_pct: string | null
-  drawdown: string | null
-  movers: { isin: string; name: string; value: string; change_pct: string }[]
-  changes: { isin: string; name: string; what: string }[]
-  risks: string[]
-  ahead: { isin: string; name: string; when: string }[]
-  tax: { year: number; allowance_left: string; tax_due: string } | null
-  summary: { on: string; text: string; focus: string[] } | null
-  candidates: Screened[]
-}
-export type BacktestHeld = {
-  events: number; median_return: number; median_excess: number; beat_benchmark: number; worst_tenth: number
-}
-export type BacktestGroup = {
-  events: number; months: Record<string, BacktestHeld>
-  recovered_12m: number | null; recovered_24m: number | null; median_days_to_recover: number | null
-  by_year: Record<string, number>
-}
-export type BacktestPortfolio = {
-  years: number; cagr: number; cagr_after_tax: number; cagr_after_tax_range: [number, number]
-  benchmark_cagr: number; benchmark_cagr_after_tax: number; tax_drag_pct_a_year: number
-  turnover: number; trades_per_year: number; average_invested: number
-  max_drawdown: number; benchmark_max_drawdown: number
-}
-export type Backtest = {
-  run_on: string; indicative_only: true; period: [string, string]
-  universe: { tickers: number; with_filings: number; with_prices: number; with_events: number }
-  beliefs: Record<string, Record<string, BacktestGroup>>
-  portfolios: Record<string, BacktestPortfolio>
-}
-export type Costs = {
-  year: string | null; pct: string | null; target_pct: string; cap_pct: string
-  status: 'within target' | 'above target' | 'above cap' | null
-}
-export type ReviewSide = { value: string; fees: string; tax: string; after: string }
-export type Review = {
-  start: string; end: string; paper: ReviewSide; benchmark: ReviewSide; running_cost: string
-  gap: string; gap_pct: string; verdict: 'ahead' | 'level' | 'behind'
-  recommend_switch_off: boolean; switch_off: boolean | null
-}
-export type Reviews = { next_due: string | null; picks_off: boolean; reviews: Review[] }
-export type ImportResult = {
-  new: number; duplicates: number; ignored: number
-  rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
+export type Rule = {
+  rule: string; name: string; explanation: string; status: Status
+  breaches: number; warnings: number; trade_only: boolean
 }
 
 export class ApiError extends Error {}
@@ -138,52 +126,66 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = body?.detail
-    throw new ApiError(typeof detail === 'string' ? detail : `Request failed (${response.status})`)
+    const text = typeof detail === 'string' ? detail
+      : Array.isArray(detail) ? detail.map((d: { msg?: string }) => d.msg ?? '').join('; ') : null
+    throw new ApiError(text || `Request failed (${response.status})`)
   }
   return response.json() as Promise<T>
 }
 
+const json = (method: string, body: unknown): RequestInit => ({
+  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+const file = (f: File): RequestInit => {
+  const form = new FormData()
+  form.append('file', f)
+  return { method: 'POST', body: form }
+}
+const at = (ticker: string) => encodeURIComponent(ticker)
+
 export const api = {
-  risk: () => request<Risk>('/risk'),
-  status: () => request<Status>('/status'),
-  tax: (year: number, since?: string, until?: string) => {
-    const query = new URLSearchParams()
-    if (since) query.set('since', since)
-    if (until) query.set('until', until)
-    const suffix = query.size ? `?${query}` : ''
-    return request<YearTax>(`/tax/${year}${suffix}`)
-  },
-  sales: (year: number) => request<Sale[]>(`/tax/${year}/sales`),
-  audit: () => request<Audit>('/audit'),
+  rules: () => request<Rule[]>('/rules'),
+  setRole: (ticker: string, role: Role | null) => request<unknown>(`/roles/${encodeURIComponent(ticker)}`, json('PUT', { role })),
   scores: () => request<Scored[]>('/scores'),
-  savePlan: (amount: number) => request<{ month: string; recommendations: number }>('/plans', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: String(amount) }),
-  }),
-  journal: () => request<Journal>('/journal'),
-  mark: (id: number, status: JournalEntry['status'], note: string) => request<unknown>(`/journal/${id}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }),
-  }),
-  performance: () => request<Performance>('/performance'),
-  costs: () => request<Costs>('/costs'),
-  reviews: () => request<Reviews>('/reviews'),
-  decideReview: (end: string, switchOff: boolean) => request<unknown>(`/reviews/${end}/decision`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ switch_off: switchOff }),
-  }),
-  briefing: () => request<Briefing>('/briefing'),
-  screener: () => request<Screened[]>('/screener?limit=1000'),
-  backtests: () => request<Backtest | null>('/backtests'),
   analyze: (isin: string) => request<Report>(`/analyze/${encodeURIComponent(isin)}`),
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
-  plan: (amount: number) => request<Plan>(`/plan?amount=${amount}`),
-  settings: () => request<Settings>('/settings'),
-  saveSettings: (settings: Settings) =>
-    request<Settings>('/settings', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
-    }),
-  upload: (file: File) => {
-    const form = new FormData()
-    form.append('file', file)
-    return request<ImportResult>('/imports/scalable', { method: 'POST', body: form })
+  screener: () => request<Screened[]>('/screener?limit=1000'),
+  candidates: () => request<Screened[]>('/candidates'),
+  swsIdeas: () => request<SwsIdeas>('/sws/ideas'),
+  swsImported: () => request<SwsIdeas>('/sws/ideas/imported', { method: 'POST' }),
+  swsDownload: async () => {
+    const auth = await authHeader()
+    if (auth == null) throw new SignedOut('You are signed out.')
+    const response = await fetch('/api/sws/ideas.csv', { headers: auth })
+    if (!response.ok) throw new ApiError(`Download failed (${response.status})`)
+    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'sws-ideas.csv'
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(await response.blob())
+    link.download = name
+    link.click()
+    URL.revokeObjectURL(link.href)
   },
+  review: () => request<Review>('/review'),
+  check: (side: 'buy' | 'sell', ticker: string, size: string) =>
+    request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),
+  performance: () => request<Performance>('/performance'),
+  status: () => request<UploadStatus>('/status'),
+  inputs: () => request<Inputs>('/inputs'),
+  setLookthrough: (ticker: string, weights: Record<string, string>) =>
+    request<unknown>(`/inputs/lookthrough/${at(ticker)}`, json('PUT', { weights })),
+  addSws: (pulledOn: string, rows: Record<string, unknown>[]) =>
+    request<{ stored: number }>('/inputs/sws', json('POST', { pulled_on: pulledOn, rows })),
+  uploadSwsExport: (files: File[]) => {
+    const form = new FormData()
+    files.forEach((f) => form.append('files', f))
+    return request<SwsExportResult>('/inputs/sws/export', { method: 'POST', body: form })
+  },
+  uploadSws: (pulledOn: string, f: File) =>
+    request<{ stored: number }>(`/inputs/sws/csv?pulled_on=${pulledOn}`, file(f)),
+  setRating: (ticker: string, rating: string, note: string) =>
+    request<unknown>(`/inputs/ratings/${at(ticker)}`, json('PUT', { rating, note })),
+  settings: () => request<Settings>('/settings'),
+  saveSettings: (s: Settings) => request<Settings>('/settings', json('PUT', s)),
+  upload: (f: File) => request<ImportResult>('/imports/scalable', file(f)),
 }

@@ -14,10 +14,10 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from investing_agent.app import create_app
-from investing_agent.analyst import (MoveContext, MoveView, PreviewContext, PreviewView,
-                                     ResultsContext, ResultsView, WeeklyView)
-from investing_agent.mail import Email
 from collections.abc import Sequence
+
+from investing_agent.live import MemoryBlobs
+from investing_agent.mail import Email
 
 from investing_agent.market import EarningsEvent, Fundamentals, Listing, NewsItem, Release
 from investing_agent.store import metadata
@@ -46,6 +46,7 @@ class FakeMarket:
         self.described: list[str] = []
         self.remembered: dict[str, tuple[str, ...]] = {}
         self.price_requests = 0
+        self.live: dict[str, Decimal] = {}
 
     def set_closes(self, isin: str, closes: dict[str, str]) -> None:
         self.closes[isin] = {date.fromisoformat(d): Decimal(p) for d, p in closes.items()}
@@ -77,6 +78,9 @@ class FakeMarket:
     def forget(self, isin: str) -> None:
         pass
 
+    def live_prices(self, isins: Sequence[str]) -> dict[str, Decimal]:
+        return {i: p for i, p in self.live.items() if i in isins}
+
 
     def sector(self, isin: str) -> str | None:
         return self.sectors.get(isin)
@@ -97,41 +101,6 @@ class FakeVenues:
     def tradable(self) -> set[str] | None:
         return self.isins
 
-class FakeAnalyst:
-    """Answers with a fixed view (or None, like a refusal or an outage) and keeps what it saw."""
-
-    def __init__(self) -> None:
-        self.view: MoveView | None = MoveView(
-            why="Quarterly results beat estimates and guidance was raised.",
-            thesis="intact", action="hold",
-            reason="The move reflects better earnings, not a broken story.",
-            risk="Guidance cut at the next report.")
-        self.seen: list[MoveContext] = []
-        self.previews: list[PreviewContext] = []
-        self.reviewed: list[ResultsContext] = []
-        self.weekly_seen: list[str] = []
-        self.results_view: ResultsView | None = ResultsView(
-            summary="Cloud revenue grew 28%; margins widened.", revenue="beat",
-            guidance="raised", miss="no miss", thesis="intact", action="hold",
-            reason="Growth is accelerating.", risk="Capex outpacing cloud demand.")
-
-    def explain_move(self, context: MoveContext) -> MoveView | None:
-        self.seen.append(context)
-        return self.view
-
-    def preview(self, context: PreviewContext) -> PreviewView | None:
-        self.previews.append(context)
-        return PreviewView(watch=[f"{context.name}: cloud growth", "Gross margin", "Guidance"])
-
-    def results(self, context: ResultsContext) -> ResultsView | None:
-        self.reviewed.append(context)
-        return self.results_view
-
-    def weekly(self, briefing: str) -> WeeklyView | None:
-        self.weekly_seen.append(briefing)
-        return WeeklyView(summary="A good week, led by Apple.",
-                          focus=["Apple's weight is above your limit."])
-
 
 class Outbox:
     """Records emails instead of sending them."""
@@ -151,40 +120,9 @@ class FakeClock:
         return self.now
 
 
-class FakeCosts:
-    """The account's running cost per calendar month, in EUR, set by each test."""
-
-    def __init__(self) -> None:
-        self.months: dict[date, Decimal] = {}
-
-    def monthly(self, start: date, end: date) -> dict[date, Decimal] | None:
-        return {m: v for m, v in self.months.items() if start <= m < end}
-
-
-@pytest.fixture
-def costs() -> FakeCosts:
-    return FakeCosts()
-
-
 @pytest.fixture
 def market() -> FakeMarket:
     return FakeMarket()
-
-
-@pytest.fixture
-def venues() -> FakeVenues:
-    return FakeVenues()
-
-
-@pytest.fixture
-def watcher() -> list[datetime | None]:
-    """Each time the app switches the earnings watcher off (None) or on from a UTC moment."""
-    return []
-
-
-@pytest.fixture
-def analyst() -> FakeAnalyst:
-    return FakeAnalyst()
 
 
 @pytest.fixture
@@ -198,13 +136,21 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
+def venues() -> FakeVenues:
+    return FakeVenues()
+
+
+@pytest.fixture
+def blobs() -> MemoryBlobs:
+    return MemoryBlobs()
+
+
+@pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           analyst: FakeAnalyst, watcher: list[datetime | None], venues: FakeVenues,
-           costs: FakeCosts) -> TestClient:
+           blobs: MemoryBlobs, venues: FakeVenues) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market, outbox, clock, analyst=analyst,
-                                 switch_watcher=watcher.append, venues=venues, costs=costs))
+    return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"
