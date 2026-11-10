@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type Screened } from '../api'
+import { api, type Screened, type SwsIdeas } from '../api'
 import { ScoreCell, TREND } from './Analyze'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
@@ -64,6 +64,57 @@ function Suggestions({ onWatch }: { onWatch: () => void }) {
   )
 }
 
+export function SwsReminder({ state }: { state: SwsIdeas }) {
+  if (!state.due) return null
+  const parts = [state.add.length ? `${state.add.length} to add` : '', state.remove.length ? `${state.remove.length} to remove` : '']
+    .filter(Boolean).join(', ')
+  return (
+    <p className="filter-note">
+      ⏰ The Ideas list for Simply Wall St changed{state.imported_on ? ` since your import on ${state.imported_on}` : ''} ({parts}).
+      On <a href="#ideas">Ideas</a>, download the file, import it into the 4️⃣ Ideas portfolio in SWS, then press Done.
+    </p>
+  )
+}
+
+function SwsSync({ onDone }: { onDone: () => void }) {
+  const state = useLoad(api.swsIdeas)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const act = (action: () => Promise<unknown>) => async () => {
+    setBusy(true); setError(undefined)
+    try { await action(); state.reload(); onDone() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <section style={{ marginTop: 0 }}>
+      <div className="section-head"><h2>Simply Wall St Ideas portfolio</h2>
+        <span className="count">{state.data ? `${state.data.ideas.length} ideas · scored ${state.data.scored_on ?? '–'}` : ''}</span></div>
+      <p className="note">
+        The ideas are kept as 1-share dummy buys in the 4️⃣ Ideas portfolio in Simply Wall St, so you can download
+        SWS's detailed data for them. Each Saturday the list is rescored (score 23 or more of 30, quality gate passed,
+        trend not falling, €3 billion or more, not held or watched). The file holds only the changes: a buy for each new
+        idea and a sell for each one that dropped out. In SWS, open 4️⃣ Ideas, then Add transactions and Import file.
+        The price is the last close in euros and only sets the dummy cost.
+      </p>
+      <State of={state} what="the SWS ideas">
+        {(data) => (
+          <>
+            <SwsReminder state={data} />
+            {!data.due ? <p className="note">✅ Up to date{data.imported_on ? `: imported on ${data.imported_on}` : ''}.</p> : (
+              <div className="form-row" style={{ marginBottom: 24 }}>
+                <button className="button" disabled={busy} onClick={act(api.swsDownload)}>Download file for SWS</button>
+                <button className="link-button" disabled={busy} onClick={act(api.swsImported)}>Done, imported into SWS</button>
+                {data.add.length ? <span className="muted">Add: {data.ideas.filter((r) => data.add.includes(r.isin)).map((r) => r.name).join(', ')}</span> : null}
+                {data.remove.length ? <span className="muted">Remove: {data.remove.map((r) => r.name).join(', ')}</span> : null}
+              </div>
+            )}
+            {error ? <p className="neg">{error}</p> : null}
+          </>
+        )}
+      </State>
+    </section>
+  )
+}
+
 export default function Ideas() {
   const [filter, setFilter] = useState<Filter>({ gate: 'pass', minTotal: 18, sector: '', trend: '' })
   const rows = useLoad(() => api.screener())
@@ -74,6 +125,7 @@ export default function Ideas() {
     && (!filter.sector || r.sector === filter.sector) && (!filter.trend || r.trend === filter.trend))
   return (
     <>
+    <SwsSync onDone={rows.reload} />
     <Suggestions onWatch={rows.reload} />
     <section>
       <div className="section-head">

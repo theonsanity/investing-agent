@@ -84,6 +84,10 @@ export type Screened = {
   held: boolean; watched: boolean
 }
 export type Report = Scored & { checks: ScoreCheck[] }
+export type SwsIdeas = {
+  ideas: Screened[]; in_sws: string[]; imported_on: string | null; scored_on: string | null
+  add: string[]; remove: { isin: string; name: string }[]; due: boolean
+}
 export type Rule = {
   rule: string; name: string; explanation: string; status: Status
   breaches: number; warnings: number; trade_only: boolean
@@ -134,6 +138,20 @@ export const api = {
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
   screener: () => request<Screened[]>('/screener?limit=1000'),
   candidates: () => request<Screened[]>('/candidates'),
+  swsIdeas: () => request<SwsIdeas>('/sws/ideas'),
+  swsImported: () => request<SwsIdeas>('/sws/ideas/imported', { method: 'POST' }),
+  swsDownload: async () => {
+    const auth = await authHeader()
+    if (auth == null) throw new SignedOut('You are signed out.')
+    const response = await fetch('/api/sws/ideas.csv', { headers: auth })
+    if (!response.ok) throw new ApiError(`Download failed (${response.status})`)
+    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'sws-ideas.csv'
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(await response.blob())
+    link.download = name
+    link.click()
+    URL.revokeObjectURL(link.href)
+  },
   review: () => request<Review>('/review'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),

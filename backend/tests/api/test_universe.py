@@ -195,3 +195,45 @@ def test_one_stock_that_fails_does_not_stop_the_others(
 
     monkeypatch.setattr(market, "daily_closes", closes)
     assert run(client, "universe")["scored"] == 1  # the failed one is tried again
+
+
+def test_the_sws_ideas_file_holds_the_weeks_changes_until_imported(
+        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
+    """The ideas list is mirrored as a portfolio in Simply Wall St. The app exports what
+    changed since the last import (buys for new ideas, sells for those that dropped out) and
+    reminds until the user confirms the import."""
+    universe(market, venues)
+    clock.now = SATURDAY
+    run(client, "universe-list")
+    run(client, "universe")
+    clock.now = datetime(2025, 6, 7, 9, 0)
+
+    state = client.get("/sws/ideas").json()
+    assert [r["name"] for r in state["ideas"]] == ["ASML Holding"]
+    assert state["due"] is True and state["add"] == [ASML] and state["remove"] == []
+    lines = client.get("/sws/ideas.csv").text.splitlines()
+    assert lines == ["ISIN,Name,Transaction type,Date,Shares,Price,Currency",
+                     f"{ASML},ASML Holding,Buy,07/06/2025,1,229.50,EUR"]
+
+    state = client.post("/sws/ideas/imported").json()
+    assert state["due"] is False and state["in_sws"] == [ASML]
+    assert state["imported_on"] == "2025-06-07"
+
+    # A second listing of the same company changes nothing: SWS already holds the company
+    venues.isins = {ASML, SMALL, FUND, ADOBE, ASML_ADR}
+    market.listings[ASML_ADR] = Listing("ASML Holding", True, ("ASMLY",))
+    market.caps[ASML_ADR] = D("260e9")
+    market.companies[ASML_ADR] = replace(STRONG, name="ASML Holding")
+    market.set_closes(ASML_ADR, rising())
+    clock.now = SATURDAY + timedelta(days=7)
+    run(client, "universe-list")
+    run(client, "universe")
+    clock.now = datetime(2025, 6, 7, 9, 0)
+    assert client.get("/sws/ideas").json()["due"] is False
+
+    client.put(f"/watchlist/{ASML}")  # now watched: no longer an idea, SWS must sell it
+    state = client.get("/sws/ideas").json()
+    assert state["due"] is True and state["add"] == []
+    assert state["remove"] == [{"isin": ASML, "name": "ASML Holding"}]
+    assert client.get("/sws/ideas.csv").text.splitlines()[1] == \
+        f"{ASML},ASML Holding,Sell,07/06/2025,1,229.50,EUR"

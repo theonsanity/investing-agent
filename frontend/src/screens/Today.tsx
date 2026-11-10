@@ -3,6 +3,7 @@ import { api, type Finding, type Review, type Share } from '../api'
 import { eur, pct, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
+import { SwsReminder } from './Ideas'
 
 const ICON = { BREACH: '🔴', WARN: '🟡', OK: '🟢' } as const
 
@@ -195,5 +196,11 @@ function Body({ data }: { data: Review }) {
 
 export default function Today() {
   const review = useLoad(api.review)
-  return <State of={review} what="the rules">{(data) => <Body data={data} />}</State>
+  const sws = useLoad(api.swsIdeas)
+  return (
+    <>
+      {sws.data ? <SwsReminder state={sws.data} /> : null}
+      <State of={review} what="the rules">{(data) => <Body data={data} />}</State>
+    </>
+  )
 }

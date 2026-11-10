@@ -6,25 +6,29 @@ Scores come from Yahoo fundamentals and are separate from the 12 rules, which us
 
 from __future__ import annotations
 
+import csv
 import dataclasses
+import io
 import json
 import logging
 import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import roles, scalable, scores, tax, universe
 from investing_agent.inputs import thresholds
 from investing_agent.market import MarketData
 from investing_agent.market_store import StoredMarket
-from investing_agent.store import instruments, watchlist
+from investing_agent.store import instruments, settings, watchlist
 
 log = logging.getLogger(__name__)
+SWS_KEY = "sws_ideas"  # settings row: the ideas list as last imported into Simply Wall St
 
 
 def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
@@ -264,6 +268,91 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 found.append(r)
                 taken.add(r["name"])
         return found[:universe.CANDIDATES]
+
+    # --- The ideas list mirrored as a portfolio in Simply Wall St ---
+    # SWS has no API: the app exports the week's changes as a file the user imports into the
+    # "Ideas" portfolio there (1-share buys for new names, sells for names that dropped out),
+    # then confirms; until then the screens remind them.
+
+    def sws_ideas_list() -> list[dict[str, Any]]:
+        """The best stocks not held or watched: quality gate passed, a high score, a trend
+        that is not down, €3 billion or more; one listing per company."""
+        with engine.connect() as db:
+            taken = set(db.scalars(sa.select(instruments.c.name).where(
+                instruments.c.isin.in_(sorted(set().union(*owned_or_watched(clock().date())))))))
+        found: list[dict[str, Any]] = []
+        for r in screened("pass", universe.SWS_IDEA_TOTAL, limit=1000):
+            if (r["held"] or r["watched"] or r["name"] in taken or r["trend"] == "down"
+                    or r["market_cap"] is None
+                    or Decimal(r["market_cap"]) < universe.SWS_IDEA_CAP):
+                continue
+            found.append(r)
+            taken.add(r["name"])
+            if len(found) == universe.SWS_IDEAS:
+                break
+        return found
+
+    def sws_stored() -> dict[str, Any]:
+        with engine.connect() as db:
+            raw = db.scalar(sa.select(settings.c.value).where(settings.c.key == SWS_KEY))
+        stored: dict[str, Any] = json.loads(raw) if raw else {"holdings": [],
+                                                              "imported_on": None}
+        return stored
+
+    def sws_state() -> dict[str, Any]:
+        """Compared by company name: a company SWS holds under another listing (a share and
+        its ADR) counts as held, and a sale names the listing SWS actually holds."""
+        stored = sws_stored()
+        ideas = sws_ideas_list()
+        current = {r["name"] for r in ideas}
+        in_sws = {h["name"] for h in stored["holdings"]}
+        add = [r["isin"] for r in ideas if r["name"] not in in_sws]
+        remove = [h for h in stored["holdings"] if h["name"] not in current]
+        scored_on = max((r["scored_on"] for r in ideas), default=None)
+        return {"ideas": ideas, "in_sws": [h["isin"] for h in stored["holdings"]],
+                "imported_on": stored["imported_on"], "scored_on": scored_on, "add": add,
+                "remove": remove, "due": bool(add or remove)}
+
+    @api.get("/sws/ideas")
+    def sws_ideas() -> dict[str, Any]:
+        """The ideas list, what SWS holds since the last import, and the changes still due."""
+        return sws_state()
+
+    @api.get("/sws/ideas.csv")
+    def sws_ideas_csv() -> Response:
+        """The changes as an SWS trade file: a 1-share buy per new idea, a 1-share sell per
+        idea that dropped out, at the last close in euros (the price only sets the dummy cost)."""
+        state = sws_state()
+        today = clock().date()
+        names = {r["isin"]: r["name"] for r in state["ideas"]}
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["ISIN", "Name", "Transaction type", "Date", "Shares", "Price",
+                         "Currency"])
+        rows = [(r["isin"], r["name"], "Sell") for r in state["remove"]] + \
+            [(isin, names[isin], "Buy") for isin in state["add"]]
+        for isin, name, side in rows:
+            closes = market.daily_closes(isin, today - timedelta(days=10), today)
+            price = closes[max(closes)] if closes else None
+            writer.writerow([isin, name, side, today.strftime("%d/%m/%Y"), 1,
+                             "" if price is None else f"{price:.2f}", "EUR"])
+        return Response(out.getvalue(), media_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="sws-ideas-{today.isoformat()}.csv"'})
+
+    @api.post("/sws/ideas/imported")
+    def sws_ideas_imported() -> dict[str, Any]:
+        """The user imported the file: SWS now holds this week's list (keeping the listing
+        it already holds for a company that stayed)."""
+        state = sws_state()
+        kept = [h for h in sws_stored()["holdings"] if h not in state["remove"]]
+        added = [{"isin": r["isin"], "name": r["name"]} for r in state["ideas"]
+                 if r["isin"] in state["add"]]
+        value = json.dumps({"holdings": kept + added,
+                            "imported_on": clock().date().isoformat()})
+        with engine.begin() as db:
+            db.execute(insert(settings).values(key=SWS_KEY, value=value).on_conflict_do_update(
+                index_elements=[settings.c.key], set_={"value": value}))
+        return sws_state()
 
     @api.get("/screener")
     def screener(gate: str | None = None, min_total: int = 0, sector: str | None = None,
