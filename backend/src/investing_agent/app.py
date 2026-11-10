@@ -24,7 +24,7 @@ from investing_agent.market_store import StoredMarket
 from investing_agent.inputs import thresholds
 from investing_agent.rules import (FOOTER, RULE_NAMES, SEVERITY, Finding, Review, evaluate,
                                     explain)
-from investing_agent.store import broker_rows, settings, uploads
+from investing_agent.store import broker_rows, settings, uploads, watchlist
 
 log = logging.getLogger(__name__)
 
@@ -137,7 +137,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         except Exception:  # noqa: BLE001 - an input was saved; the evening run retries
             log.exception("Snapshot after an input change failed")
 
-    scores_api, score_jobs = scoring.router(engine, market, source, load_rows, clock, venues)
+    scores_api, score_jobs = scoring.router(engine, market, source, load_rows, clock, venues,
+                                             on_upload)
     app.include_router(scores_api)
     inputs_api, match_tickers = inputs.router(engine, lambda: scalable.holdings(load_rows()),
                                               market.describe, clock, snapshot_quietly)
@@ -361,11 +362,15 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     @app.post("/jobs/refresh-market")
     def refresh_market() -> dict[str, Any]:
         """Nightly job (scheduler): bring stored prices and earnings dates up to date for
-        every instrument ever traded, plus the benchmark."""
+        every instrument ever traded, the watchlist and the benchmark. Watched stocks with
+        no company data yet get it too, so Scores never has to fetch it during a request."""
         isins = {row.isin for row in load_rows(broker_rows.c.isin != "")}
         isins.add(load_settings().benchmark_isin)
-        market.refresh(isins)
-        return {"refreshed": len(isins)}
+        with engine.connect() as db:
+            watched = set(db.scalars(sa.select(watchlist.c.isin)))
+        market.refresh(isins | watched)
+        market.fill(watched)
+        return {"refreshed": len(isins | watched)}
 
     @app.post("/jobs/evening-check")
     def evening_check() -> dict[str, Any]:

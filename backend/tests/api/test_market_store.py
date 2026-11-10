@@ -96,3 +96,26 @@ def test_a_single_instrument_larger_than_a_page_still_loads(
     loaded = StoredMarket(engine, market).daily_closes(APPLE, start, date(2050, 1, 1))
 
     assert len(loaded) == 9000
+
+
+MSFT = "US5949181045"
+
+
+def test_scores_stop_fetching_new_stocks_in_time_and_the_refresh_fills_them(
+        client: TestClient, market: FakeMarket, monkeypatch: Any) -> None:
+    """A newly watched stock has nothing stored. Scores fetches such stocks only for a few
+    seconds (the API stops at 29); the rest show as loading until the nightly refresh,
+    which now covers the watchlist."""
+    import investing_agent.scoring as scoring
+    market.set_closes(MSFT, {"2025-06-02": "400"})
+    client.put(f"/watchlist/{MSFT}")
+    monkeypatch.setattr(scoring, "FETCH_BUDGET", 0.0)
+
+    row = next(r for r in client.get("/scores").json() if r["isin"] == MSFT)
+    assert row["flags"] == ["loading"] and market.price_requests == 0
+
+    assert client.post("/jobs/refresh-market").status_code == 200
+    fetched = market.price_requests
+    row = next(r for r in client.get("/scores").json() if r["isin"] == MSFT)
+    assert fetched > 0 and "loading" not in row["flags"]
+    assert market.price_requests == fetched  # served from the database now

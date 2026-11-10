@@ -129,7 +129,8 @@ export default function Analyze() {
           <strong>dividends</strong>.
           Score is the total out of 30; a stock below 12, or below 2 for health, fails the quality gate (shown red) and
           becomes ⚡ Speculative. Trend compares the price with its 50- and 200-day averages. "Buy when it turns" marks
-          a strong stock whose trend is still down. Role is the one in force for your holdings; "if bought" is what the
+          a strong stock whose trend is still down; "Data loading" a newly watched stock whose numbers are still being
+          fetched (reload in a minute). Role is the one in force for your holdings; "if bought" is what the
           data would give a watchlist stock. Click a stock for every check behind its score.
         </p>
         <p className="note legend">
@@ -159,7 +160,7 @@ export default function Analyze() {
                       return role ? <>{ROLE_LABELS[role]}{mine ? null : <span className="isin">if bought</span>}</> : <span className="muted">–</span>
                     })()}</td>
                     <td className="num" title={r.rank_bonus ? `Score ${r.total} ${r.rank_bonus > 0 ? '+' : '−'} ${Math.abs(r.rank_bonus)} for the discount to fair value (${r.rank_source})` : `Score ${r.total}, no valuation bonus`}>
-                      <strong>{r.rank ?? r.total}</strong>{r.rank_bonus ? <span className={r.rank_bonus > 0 ? 'pos' : 'neg'}> {r.rank_bonus > 0 ? '+' : '−'}{Math.abs(r.rank_bonus)}</span> : null}
+                      <strong>{r.rank ?? '–'}</strong>{r.rank_bonus ? <span className={r.rank_bonus > 0 ? 'pos' : 'neg'}> {r.rank_bonus > 0 ? '+' : '−'}{Math.abs(r.rank_bonus)}</span> : null}
                     </td>
                     <td className="num"><ScoreCell row={r} /></td>
                     {(['value', 'growth', 'past', 'health', 'dividends'] as const).map((a) => (
@@ -172,7 +173,8 @@ export default function Analyze() {
                       {r.disagree ? ' ⚠' : ''}
                     </td>
                     <td className={r.trend === 'down' ? 'neg' : r.trend === 'up' ? 'pos' : 'muted'}>{r.trend ? TREND[r.trend] : '–'}</td>
-                    <td>{r.flags.includes('strong_but_falling') ? <span className="tag">Buy when it turns</span> : null}</td>
+                    <td>{r.flags.includes('strong_but_falling') ? <span className="tag">Buy when it turns</span>
+                      : r.flags.includes('loading') ? <span className="tag" title="Newly watched: its prices and company data are being fetched in the background. Reload in a minute or two.">Data loading</span> : null}</td>
                   </tr>
                 ))}
               </tbody>
