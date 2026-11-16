@@ -114,6 +114,13 @@ export type Rule = {
   breaches: number; warnings: number; trade_only: boolean
 }
 
+export type OpportunityLevel = 'strong' | 'buy' | 'wait'
+export type Opportunity = {
+  isin: string; key: string; name: string; held: boolean; level: OpportunityLevel
+  discount_pct: string; source: 'SWS' | 'Yahoo' | 'analysts' | null; trend: 'up' | 'down' | 'sideways' | null
+  score: number | null; gate: string | null; weight_pct: string | null; role: Role | null; reasons: string[]
+}
+export type Opportunities = { buy_zone_discount: string; strong_discount: string; rows: Opportunity[] }
 export type EarningsResult = 'beat' | 'in_line' | 'miss'
 export type CalendarEvent = {
   date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid'
@@ -191,6 +198,7 @@ export const api = {
   },
   review: () => request<Review>('/review'),
   calendar: () => request<Calendar>('/calendar'),
+  opportunities: () => request<Opportunities>('/opportunities'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),
   performance: () => request<Performance>('/performance'),

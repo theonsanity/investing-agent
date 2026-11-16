@@ -61,6 +61,7 @@ Delete these **last**, once the rule screens work, so the app is never broken in
 **Alerts (email) — the only emails the app sends**
 
 Decided 2026-11-09: live checks during market hours; no reminders, no ±10% price emails, no earnings emails.
+Changed 2026-11-16: an opportunities email after the evening rule check, only for stocks that newly enter a level or move up one (🟢🟢 strong: ≥40% below fair value, score ≥18/30, trend not falling, no rule against it; 🟢 buy zone: ≥20% below with nothing against it; ⏳ wait: cheap, but the trend is falling, the score fails, or a rule flags the position). The same list shows on Today. Fair value: your SWS numbers for holdings (else the analysts' target, est.), the SWS export or the analysts' target for the watchlist.
 Changed 2026-11-16: one earnings email after all, at 18:00 Berlin every day, for held stocks that report the next day (time, EPS estimate, last 3 results, beat rate, typical move and your euro swing). It links to the Calendar.
 
 - **Live rule check, every 5 minutes, 09:00–22:00 Berlin on trading days** (Xetra open to US close). Fetches current quotes from Yahoo for every holding, recomputes the rules that prices move, and emails at once when one **breaks or clears**:

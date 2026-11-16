@@ -44,4 +44,6 @@ roles:
 
 # Valuation signal: is now a good time to add? Discount to fair value (your SWS numbers, else the
 # analysts' mean target), and the price trend of the score.
-valuation_signal: { buy_zone_discount: 20 }
+# A strong opportunity is in the buy zone, at least strong_discount below fair value, with a
+# passing score and a price trend that is not falling.
+valuation_signal: { buy_zone_discount: 20, strong_discount: 40 }

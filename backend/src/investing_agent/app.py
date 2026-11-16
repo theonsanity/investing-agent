@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -14,8 +15,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import (benchmark, events, inputs, live, pretrade, scalable, scoring, sws_export,
-                             tax, universe)
+from investing_agent import (benchmark, events, inputs, live, opportunities, pretrade,
+                             scalable, scoring, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -54,6 +55,7 @@ class RoleChoice(BaseModel):
 
 
 STALE_AFTER = timedelta(days=7)
+OPPORTUNITIES = "opportunities.json"  # blob: each opportunity's level at the last email
 UPLOAD_BATCH = 100  # rows per insert; keeps each statement under the Data API's size cap
 DB_FREE_JOBS = frozenset({"live-check"})  # may run while the database sleeps
 
@@ -137,7 +139,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         except Exception:  # noqa: BLE001 - an input was saved; the evening run retries
             log.exception("Snapshot after an input change failed")
 
-    scores_api, score_jobs = scoring.router(engine, market, source, load_rows, clock, venues,
+    scores_api, score_jobs, scored = scoring.router(engine, market, source, load_rows, clock, venues,
                                              on_upload)
     app.include_router(scores_api)
     inputs_api, match_tickers = inputs.router(engine, lambda: scalable.holdings(load_rows()),
@@ -399,6 +401,64 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return {"today": today.isoformat(), "days": days, "footer": FOOTER,
                 "events": events.calendar(market, items, today, min(max(days, 7), 365))}
 
+    def opportunity_rows() -> list[dict[str, Any]]:
+        book, _ = current_book()
+        review = evaluate(book)
+        today = clock().date()
+        scores = {r["isin"]: r for r in scored(today) if "loading" not in r["flags"]}
+
+        def second_opinion(row: dict[str, Any] | None) -> tuple[Decimal | None, str | None]:
+            if row is None:
+                return None, None
+            if row["sws"] and row["sws"]["discount_pct"] is not None:
+                return Decimal(row["sws"]["discount_pct"]), "SWS"
+            found = row.get("analyst_discount_pct")
+            return (Decimal(found), "analysts") if found is not None else (None, None)
+
+        found: list[opportunities.Candidate] = []
+        held = set()
+        for p in book.positions:
+            held |= {line.isin for line in p.lines}
+            if p.etf:
+                continue
+            row = next((scores[line.isin] for line in p.lines if line.isin in scores), None)
+            sig, sws = book.signals.get(p.ticker), book.sws.get(p.ticker)
+            discount, source = ((sig.discount_pct, sws.source if sws else None)
+                                if sig is not None and sig.discount_pct is not None
+                                else second_opinion(row))
+            found.append(opportunities.Candidate(
+                p.lines[0].isin, p.ticker, p.name, True, discount, source,
+                row["trend"] if row else None, row["total"] if row else None,
+                row["gate"] if row else None, review.weights.get(p.ticker),
+                review.roles.get(p.ticker),
+                tuple(dict.fromkeys(f"{f.rule} {RULE_NAMES[f.rule]}" for f in review.findings
+                                    if f.subject == p.ticker and f.status != "OK"))))
+        for isin, row in scores.items():
+            if isin not in held:
+                discount, source = second_opinion(row)
+                found.append(opportunities.Candidate(isin, row["name"], row["name"], False,
+                                                     discount, source, row["trend"],
+                                                     row["total"], row["gate"]))
+        return opportunities.rows(found, inputs.thresholds())
+
+    @app.get("/opportunities")
+    def get_opportunities() -> dict[str, Any]:
+        """Held and watched stocks in the buy zone, strongest first, with the reasons."""
+        v = inputs.thresholds().valuation_signal
+        return {"buy_zone_discount": str(v.buy_zone_discount),
+                "strong_discount": str(v.strong_discount), "rows": opportunity_rows()}
+
+    @app.post("/jobs/opportunities")
+    def opportunities_job() -> dict[str, Any]:
+        """Evening: email the stocks that became an opportunity or moved up a level."""
+        now = opportunity_rows()
+        stored = store.get(OPPORTUNITIES)
+        new = opportunities.changes(now, json.loads(stored) if stored else {})
+        if (email := opportunities.email(new, FOOTER)) is not None:
+            mailer.send(email)
+        store.put(OPPORTUNITIES, json.dumps({r["isin"]: r["level"] for r in now}).encode())
+        return {"opportunities": len(now), "emailed": [r["key"] for r in new]}
+
     @app.post("/jobs/earnings-reminder")
     def earnings_reminder() -> dict[str, Any]:
         """Every evening: email about held stocks that report tomorrow."""
@@ -441,7 +501,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
             "evening-check": evening_check, "refresh-calendar": refresh_calendar,
-            "earnings-reminder": earnings_reminder, "live-check": live_check, "snapshot": snapshot_job,
+            "earnings-reminder": earnings_reminder,
+            "opportunities": opportunities_job, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):
         app.add_api_route(f"/jobs/{name}", jobs[name], methods=["POST"])

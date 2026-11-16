@@ -108,6 +108,7 @@ class RoleLimits(_Strict):
 
 class ValuationSignal(_Strict):
     buy_zone_discount: Decimal
+    strong_discount: Decimal = Decimal(40)  # a strong opportunity: this far below fair value
 
 
 class Thresholds(_Strict):

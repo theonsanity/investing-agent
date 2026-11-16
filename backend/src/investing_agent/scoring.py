@@ -52,8 +52,10 @@ def listing_currency(isin: str, tickers: tuple[str, ...]) -> str:
 def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
            load_rows: Callable[[], list[scalable.BrokerRow]], clock: Callable[[], datetime],
            venues: universe.Venues | None, refresh_later: Callable[[], None] | None = None,
-           ) -> tuple[APIRouter, dict[str, Callable[[], Any]]]:
-    """The API routes, and the scheduled jobs by name. `refresh_later` starts the market
+           ) -> tuple[APIRouter, dict[str, Callable[[], Any]],
+                      Callable[[date], list[dict[str, Any]]]]:
+    """The API routes, the scheduled jobs by name, and `scored` (holdings and watchlist with
+    their scores and second opinion, for the opportunities). `refresh_later` starts the market
     refresh in the background (it fills what Scores could not fetch in time)."""
     api = APIRouter()
 
@@ -525,4 +527,4 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                                           "universe": universe_batch}
     for name, job in jobs.items():
         api.add_api_route(f"/jobs/{name}", job, methods=["POST"])
-    return api, jobs
+    return api, jobs, scored

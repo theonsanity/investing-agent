@@ -123,8 +123,8 @@ export class InvestingAgentStack extends Stack {
     run('LiveCheck', { ...berlin, minute: '*/5', hour: '9-21', weekDay: 'MON-FRI' }, ['live-check'])
     // After the US close: closing prices, new holdings matched to tickers, all 12 rules, what
     // changed, tomorrow's snapshot; then dividend dates for the calendar (last: a Yahoo failure
-    // there must not hold up the rule check).
-    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'match-tickers', 'evening-check', 'refresh-calendar'])
+    // there must not hold up the rule check), and an email about new opportunities.
+    run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'match-tickers', 'evening-check', 'refresh-calendar', 'opportunities'])
     // Every evening, weekends too (Monday's reports are announced on Sunday): an email about
     // held stocks that report tomorrow.
     run('EarningsReminder', { ...berlin, minute: '0', hour: '18' }, ['earnings-reminder'])

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Finding, type Review, type Share } from '../api'
+import { api, ROLE_LABELS, type Finding, type Opportunity, type Review, type Share } from '../api'
 import { eur, pct, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
@@ -19,6 +19,58 @@ function threshold(f: Finding) {
   if (f.unit === 'EUR') return eur(f.threshold)
   if (f.unit === 'count') return f.threshold
   return pct(f.threshold)
+}
+
+const LEVEL = {
+  strong: { icon: '🟢🟢', label: 'Strong opportunity' },
+  buy: { icon: '🟢', label: 'Buy zone' },
+  wait: { icon: '⏳', label: 'Cheap, but wait' },
+} as const
+
+function OpportunityRow({ o }: { o: Opportunity }) {
+  const [first, ...rest] = o.reasons
+  return (
+    <tr>
+      <td className="nowrap"><span aria-hidden>{LEVEL[o.level].icon}</span> {LEVEL[o.level].label}</td>
+      <td>
+        {o.held ? <><strong>{o.key}</strong> <span className="muted">{o.name !== o.key ? o.name : ''}</span></>
+          : <a href={`#analyze/${o.isin}`}><strong>{o.name}</strong></a>}
+      </td>
+      <td className="num pos"><strong>{pct(o.discount_pct)}</strong></td>
+      <td>{first}{rest.length ? <span className="muted"> · {rest.join(' · ')}</span> : null}</td>
+      <td className="nowrap">{o.held
+        ? <>{pct(o.weight_pct)}{o.role ? <span className="muted"> · {ROLE_LABELS[o.role] ?? o.role}</span> : null}</>
+        : <span className="muted">watchlist</span>}</td>
+    </tr>
+  )
+}
+
+function Opportunities() {
+  const found = useLoad(api.opportunities)
+  return (
+    <section>
+      <div className="section-head">
+        <h2>🟢 Opportunities</h2>
+        <span className="count">{found.data ? `${found.data.rows.filter((o) => o.level !== 'wait').length} to consider · ${found.data.rows.filter((o) => o.level === 'wait').length} to wait on` : ''}</span>
+      </div>
+      <p className="note">
+        Stocks you hold or watch that trade well below fair value (your SWS numbers, else the analysts' target).
+        🟢🟢 <strong>strong</strong>: {found.data?.strong_discount ?? '40'}% or more below, a score of 18/30 or more, a
+        trend that isn't falling and no rule against adding · 🟢 <strong>buy zone</strong>: {found.data?.buy_zone_discount ?? '20'}%
+        or more below with nothing against it · ⏳ <strong>wait</strong>: cheap, but the trend is falling, the score fails,
+        or a rule says no new money for now. You get an email when a stock enters a level or moves up one. A valuation
+        signal, not a buy order: run it through <a href="#check">Check a trade</a> first.
+      </p>
+      <State of={found} what="the opportunities">
+        {(data) => data.rows.length === 0 ? <p className="state">No holding or watched stock is in the buy zone right now.</p> : (
+          <table>
+            <thead><tr><th>Level</th><th>Stock</th><th className="num">Below fair value</th><th>Why</th><th>Your stake</th></tr></thead>
+            <tbody>{data.rows.map((o) => <OpportunityRow key={o.isin} o={o} />)}</tbody>
+          </table>
+        )}
+      </State>
+    </section>
+  )
 }
 
 export function Findings({ items, empty }: { items: Finding[]; empty: string }) {
@@ -147,6 +199,7 @@ function Body({ data }: { data: Review }) {
         <p className="note">Close to a line, or a past trade that broke your discipline, or data the rule needs is missing. Allowed, but don't add more money to it for now.</p>
         <Findings items={warnings} empty="Nothing to watch." />
       </section>
+      {rule ? null : <Opportunities />}
 
       <section>
         <div className="section-head"><h2>Allocation by role</h2><span className="count">outside its range flagged</span></div>
