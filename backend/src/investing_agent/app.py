@@ -399,6 +399,19 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return {"today": today.isoformat(), "days": days, "footer": FOOTER,
                 "events": events.calendar(market, items, today, min(max(days, 7), 365))}
 
+    @app.post("/jobs/earnings-reminder")
+    def earnings_reminder() -> dict[str, Any]:
+        """Every evening: email about held stocks that report tomorrow."""
+        book, _ = current_book()
+        today = clock().date()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        held = [i for i in events.instruments(book, {}) if i.held]
+        rows = [r for r in events.calendar(market, held, today, days=1)
+                if r["kind"] == "earnings" and r["date"] == tomorrow]
+        if (email := events.reminder(rows, FOOTER)) is not None:
+            mailer.send(email)
+        return {"reminded": [r["key"] for r in rows]}
+
     @app.post("/jobs/refresh-calendar")
     def refresh_calendar() -> dict[str, Any]:
         """Nightly: dividend dates for holdings and the watchlist (earnings dates come with
@@ -427,7 +440,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return snapshot()
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
-            "evening-check": evening_check, "refresh-calendar": refresh_calendar, "live-check": live_check, "snapshot": snapshot_job,
+            "evening-check": evening_check, "refresh-calendar": refresh_calendar,
+            "earnings-reminder": earnings_reminder, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):
         app.add_api_route(f"/jobs/{name}", jobs[name], methods=["POST"])

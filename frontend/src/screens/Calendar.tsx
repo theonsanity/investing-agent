@@ -39,6 +39,25 @@ function Detail({ e, past }: { e: CalendarEvent; past: boolean }) {
   </>
 }
 
+const RESULT = { beat: { mark: '✓', cls: 'pos' }, in_line: { mark: '=', cls: '' }, miss: { mark: '✗', cls: 'neg' } }
+
+function Track({ e }: { e: CalendarEvent }) {
+  const t = e.track
+  if (e.kind !== 'earnings' || !t) return null
+  if (!t.last.length) return <span className="muted">no past estimates</span>
+  return <>
+    {t.last.map((r) => (
+      <span key={r.date} className={`track ${RESULT[r.result].cls}`}
+        title={`${new Date(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}: EPS ${r.result.replace('_', ' ')} ${pct(r.surprise_pct, true)} vs the estimate${r.move_pct != null ? `, stock ${pct(r.move_pct, true)} on the day` : ''}`}>
+        {RESULT[r.result].mark} {pct(r.surprise_pct, true)}
+      </span>
+    ))}
+    <div className="muted" title="How often the reported EPS met or beat the analysts' estimate in the last reports. History, not a forecast.">
+      met {t.beats} of last {t.of}
+    </div>
+  </>
+}
+
 function Stake({ e }: { e: CalendarEvent }) {
   if (!e.held) return <span className="muted">watchlist</span>
   return <>
@@ -52,7 +71,7 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
   return (
     <table>
       <thead>
-        <tr><th>Date</th><th>Stock</th><th>Event</th><th>Details</th><th>Your stake</th></tr>
+        <tr><th>Date</th><th>Stock</th><th>Event</th><th>Details</th><th>Last 3 reports</th><th>Your stake</th></tr>
       </thead>
       <tbody>
         {rows.map((e) => {
@@ -63,6 +82,7 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
               <td><strong>{e.held ? e.key : e.name}</strong> {e.held && e.name !== e.key ? <span className="muted">{e.name}</span> : null}</td>
               <td className="nowrap">{KIND[e.kind]}</td>
               <td><Detail e={e} past={day.past} /></td>
+              <td className="nowrap"><Track e={e} /></td>
               <td className="nowrap"><Stake e={e} /></td>
             </tr>
           )
@@ -101,7 +121,10 @@ export default function Calendar() {
               lets the second tranche of a new position follow only after a report.
             </p>
             <p className="note legend">
-              📊 earnings report · ✂️ ex-dividend: you must hold the stock the day before this date to get the
+              <strong>Last 3 reports</strong>: ✓ beat, = in line, ✗ missed the analysts' EPS estimate, by how
+              much (newest first; hover for the date and the stock's move that day). "Met 7 of last 8" counts how
+              often the estimate was met or beaten: a track record, not a forecast.
+              <br />📊 earnings report · ✂️ ex-dividend: you must hold the stock the day before this date to get the
               dividend · 💶 dividend paid. Past reports show the result: EPS reported against the analysts' estimate,
               and the stock's move on the day. Times come from Yahoo and can shift until the company confirms them.
             </p>

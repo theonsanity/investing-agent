@@ -125,6 +125,9 @@ export class InvestingAgentStack extends Stack {
     // changed, tomorrow's snapshot; then dividend dates for the calendar (last: a Yahoo failure
     // there must not hold up the rule check).
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'match-tickers', 'evening-check', 'refresh-calendar'])
+    // Every evening, weekends too (Monday's reports are announced on Sunday): an email about
+    // held stocks that report tomorrow.
+    run('EarningsReminder', { ...berlin, minute: '0', hour: '18' }, ['earnings-reminder'])
     // Scores: the tradable list on a weekday evening (gettex keeps its files for a day, so
     // none exist at weekends), Saturday-night batches of 13 minutes that classify, check market
     // caps and score the whole universe, then fresh fundamentals for holdings and watchlist,

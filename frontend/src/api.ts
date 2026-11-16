@@ -114,6 +114,7 @@ export type Rule = {
   breaches: number; warnings: number; trade_only: boolean
 }
 
+export type EarningsResult = 'beat' | 'in_line' | 'miss'
 export type CalendarEvent = {
   date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid'
   key: string; name: string; held: boolean; role: Role | null; weight_pct: string | null; value: string | null
@@ -121,6 +122,9 @@ export type CalendarEvent = {
   session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
   eps_estimate?: string | null; eps_reported?: string | null; surprise_pct?: string | null
   move_pct?: string | null; typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
+  result?: EarningsResult | null
+  // the reports before this one: the last 3, newest first, and how often the estimate was met or beaten
+  track?: { last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number }
   // dividends
   amount?: string | null; currency?: string | null
 }

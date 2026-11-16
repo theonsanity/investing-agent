@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 
 from investing_agent.market import DividendEvent, EarningsEvent
 
-from .conftest import FakeMarket
-from .test_rules_api import MICRON, NVIDIA, portfolio  # noqa: F401 - the fixture
+from .conftest import FakeClock, FakeMarket, Outbox
+from .test_rules_api import MICRON, NVIDIA, WORLD, portfolio  # noqa: F401 - the fixture
 
 APPLE = "US0378331005"
 
@@ -17,8 +17,9 @@ APPLE = "US0378331005"
 # Report-day closes, there from the first fetch: NVIDIA +10% and −5% the day after its
 # reports, Micron +4% on its report day.
 HISTORY = {NVIDIA: {"2026-05-28": "100", "2026-05-29": "95", "2026-08-27": "100",
-                    "2026-08-28": "110"},
-           MICRON: {"2026-09-30": "100", "2026-10-01": "104"}}
+                    "2026-08-28": "110", "2026-11-18": "90"},
+           MICRON: {"2026-09-30": "100", "2026-10-01": "104", "2026-11-18": "110"},
+           WORLD: {"2026-11-18": "100"}}
 
 
 class HistoryMarket(FakeMarket):
@@ -36,12 +37,17 @@ def report(when: str, estimate: str | None = None, reported: str | None = None) 
                          Decimal(reported) if reported else None)
 
 
-def test_the_calendar_shows_reports_and_dividends_with_what_is_at_stake(
-        portfolio: TestClient, market: FakeMarket) -> None:  # noqa: F811
-    # NVIDIA reports after the US close: +10% and −5% the next day, so 7.5% is typical.
+def nvidia_reports(market: FakeMarket) -> None:
+    """Two beats (+10%, +20%) with moves of −5% and +10%, and one report on 19 November."""
     market.events[NVIDIA] = [report("2026-05-28T20:20:00", "1.0", "1.1"),
                              report("2026-08-27T20:20:00", "1.0", "1.2"),
                              report("2026-11-19T21:20:00", "1.3")]
+
+
+def test_the_calendar_shows_reports_and_dividends_with_what_is_at_stake(
+        portfolio: TestClient, market: FakeMarket) -> None:  # noqa: F811
+    # NVIDIA reports after the US close: +10% and −5% the next day, so 7.5% is typical.
+    nvidia_reports(market)
     # Micron reported before the open 8 days ago, beating the estimate by 20%.
     market.events[MICRON] = [report("2026-10-01T12:00:00", "1.0", "1.2")]
     market.dividend_events[MICRON] = [DividendEvent(date(2026, 10, 20), date(2026, 11, 5),
@@ -68,3 +74,39 @@ def test_the_calendar_shows_reports_and_dividends_with_what_is_at_stake(
     assert (nvda["held"], nvda["weight_pct"]) == (True, "9.00")
     assert (apple["held"], apple["swing_eur"]) == (False, None)
     assert found[1]["amount"] == "0.12" and found[1]["currency"] == "USD"
+
+
+def test_each_report_shows_the_last_three_results_and_how_often_the_estimate_was_met(
+        portfolio: TestClient, market: FakeMarket) -> None:  # noqa: F811
+    nvidia_reports(market)
+    portfolio.post("/jobs/refresh-market")
+
+    nvda = next(e for e in portfolio.get("/calendar").json()["events"] if e["key"] == "NVDA")
+
+    assert nvda["track"] == {"beats": 2, "of": 2, "last": [
+        {"date": "2026-08-27", "result": "beat", "surprise_pct": "20.00", "move_pct": "10.00"},
+        {"date": "2026-05-28", "result": "beat", "surprise_pct": "10.00", "move_pct": "-5.00"}]}
+
+
+def test_the_evening_before_a_report_you_get_an_email(
+        portfolio: TestClient, market: FakeMarket, clock: FakeClock,
+        outbox: Outbox) -> None:  # noqa: F811
+    nvidia_reports(market)
+    market.events[MICRON] = [report("2026-11-25T12:00:00", "1.0")]  # not tomorrow
+    portfolio.post("/jobs/refresh-market")
+    clock.now = datetime(2026, 11, 17, 18, 0)
+    assert portfolio.post("/jobs/earnings-reminder").json() == {"reminded": []}
+    assert outbox.sent == []
+
+    clock.now = datetime(2026, 11, 18, 18, 0)
+    assert portfolio.post("/jobs/earnings-reminder").json() == {"reminded": ["NVDA"]}
+
+    sent = outbox.sent[0]
+    assert (sent.subject, sent.screen) == ("Earnings tomorrow: NVDA", "calendar")
+    assert sent.body.splitlines()[:5] == [
+        "NVDA NVIDIA: after the US close (22:20 Berlin)",
+        "  EPS expected: 1.30",
+        "  Last 2 reports, newest first: beat +20.0% (stock +10.0%), beat +10.0% (stock −5.0%)",
+        "  Met or beat the estimate 2 of the last 2 times",
+        "  Typically moves ±7.5% on the day ≈ ±€68 for your 9.0% position",
+    ]
