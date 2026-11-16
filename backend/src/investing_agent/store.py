@@ -57,6 +57,13 @@ market_events = sa.Table(
 )
 
 
+market_dividends = sa.Table(
+    "market_dividends", metadata,  # DividendEvents per instrument (JSON list), for the calendar
+    sa.Column("isin", sa.Text, primary_key=True),
+    sa.Column("events", sa.Text, nullable=False),
+)
+
+
 # --- Scores: the watchlist and the screener's universe. ---
 
 watchlist = sa.Table(

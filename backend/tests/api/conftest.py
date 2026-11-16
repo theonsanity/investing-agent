@@ -19,7 +19,8 @@ from collections.abc import Sequence
 from investing_agent.live import MemoryBlobs
 from investing_agent.mail import Email
 
-from investing_agent.market import EarningsEvent, Fundamentals, Listing, NewsItem, Release
+from investing_agent.market import (DividendEvent, EarningsEvent, Fundamentals, Listing, NewsItem,
+                                    Release)
 from investing_agent.store import metadata
 
 
@@ -40,6 +41,7 @@ class FakeMarket:
         self.companies: dict[str, Fundamentals] = {}
         self.headlines: dict[str, list[NewsItem]] = {}
         self.events: dict[str, list[EarningsEvent]] = {}
+        self.dividend_events: dict[str, list[DividendEvent]] = {}
         self.releases: dict[str, Release] = {}
         self.listings: dict[str, Listing] = {}
         self.caps: dict[str, Decimal] = {}
@@ -61,6 +63,9 @@ class FakeMarket:
 
     def earnings_events(self, isin: str) -> list[EarningsEvent]:
         return self.events.get(isin, [])
+
+    def dividends(self, isin: str) -> list[DividendEvent]:
+        return self.dividend_events.get(isin, [])
 
     def earnings_release(self, isin: str, since: datetime) -> Release | None:
         found = self.releases.get(isin)

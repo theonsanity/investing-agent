@@ -10,11 +10,13 @@ import Inputs from './screens/Inputs'
 import Rules from './screens/Rules'
 import Analyze from './screens/Analyze'
 import Ideas from './screens/Ideas'
+import Calendar from './screens/Calendar'
 
 const SCREENS = {
   today: { label: 'Today', render: () => <Today /> },
   rules: { label: 'Rules', render: () => <Rules /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
+  calendar: { label: 'Calendar', render: () => <Calendar /> },
   analyze: { label: 'Scores', render: () => <Analyze /> },
   ideas: { label: 'Ideas', render: () => <Ideas /> },
   check: { label: 'Check a trade', render: () => <Check /> },

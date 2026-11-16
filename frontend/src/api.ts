@@ -114,6 +114,18 @@ export type Rule = {
   breaches: number; warnings: number; trade_only: boolean
 }
 
+export type CalendarEvent = {
+  date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid'
+  key: string; name: string; held: boolean; role: Role | null; weight_pct: string | null; value: string | null
+  // earnings
+  session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
+  eps_estimate?: string | null; eps_reported?: string | null; surprise_pct?: string | null
+  move_pct?: string | null; typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
+  // dividends
+  amount?: string | null; currency?: string | null
+}
+export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
+
 export class ApiError extends Error {}
 export class SignedOut extends ApiError {}
 
@@ -174,6 +186,7 @@ export const api = {
     URL.revokeObjectURL(link.href)
   },
   review: () => request<Review>('/review'),
+  calendar: () => request<Calendar>('/calendar'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),
   performance: () => request<Performance>('/performance'),
