@@ -54,13 +54,14 @@ Delete these **last**, once the rule screens work, so the app is never broken in
 
 1. **Today**: breaches 🔴 and warnings 🟡, each showing the rule, stock, measured value, threshold and action. Above them, one line comparing the portfolio with the ETF.
 2. **Holdings**: each position with its bucket (computed and Scalable tag), size, % of the portfolio, theme, return against cost, and rule status.
-2a. **Calendar** (added 2026-11-16): earnings reports, ex-dividend and dividend payment dates for holdings and the watchlist, the next 90 days and the last two weeks. Upcoming reports show the time (before/after the US session, Berlin time), the EPS estimate, the stock's typical report-day move (average absolute move over its last 8 reports) and what that means in euros for your position; past reports show EPS against the estimate and the move on the day. Screen only: no calendar emails (the 2026-11-09 decision stands). Dividend dates come from Yahoo nightly (`refresh-calendar`), earnings dates with `refresh-market`.
+2a. **Calendar** (added 2026-11-16): earnings reports, ex-dividend and dividend payment dates for holdings and the watchlist, the next 90 days and the last two weeks. Upcoming reports show the time (before/after the US session, Berlin time), the EPS estimate, the stock's typical report-day move (average absolute move over its last 8 reports) and what that means in euros for your position; past reports show EPS against the estimate and the move on the day. Each report also shows its last 3 results (beat/in line/miss against the EPS estimate, and the move on the day) and how often the estimate was met or beaten in the last 8 reports: history, not a forecast. Dividend dates come from Yahoo nightly (`refresh-calendar`), earnings dates with `refresh-market`.
 3. **Check a trade**: BUY/SELL, stock, € amount → PASS / WARN / BLOCK, the rules that fired, the largest size that would pass, and for sells the tax due.
 4. **Inputs**: CSV upload, SWS numbers (form or CSV paste), ratings, themes map, rule thresholds, earnings notes.
 
 **Alerts (email) — the only emails the app sends**
 
 Decided 2026-11-09: live checks during market hours; no reminders, no ±10% price emails, no earnings emails.
+Changed 2026-11-16: one earnings email after all, at 18:00 Berlin every day, for held stocks that report the next day (time, EPS estimate, last 3 results, beat rate, typical move and your euro swing). It links to the Calendar.
 
 - **Live rule check, every 5 minutes, 09:00–22:00 Berlin on trading days** (Xetra open to US close). Fetches current quotes from Yahoo for every holding, recomputes the rules that prices move, and emails at once when one **breaks or clears**:
   - R2 single stock above 8% / 10%

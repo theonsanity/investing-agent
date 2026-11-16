@@ -12,11 +12,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from investing_agent.book import Book
+from investing_agent.mail import Email
 from investing_agent.market import EarningsEvent, MarketData, close_on_or_before
 
 NEW_YORK, BERLIN, UTC = ZoneInfo("America/New_York"), ZoneInfo("Europe/Berlin"), ZoneInfo("UTC")
 PAST_DAYS = 14  # recent reports stay on the calendar with their result
 TYPICAL_OF = 8  # report-day moves averaged into the typical move
+TRACK_SHOWN = 3  # past reports listed next to each report
+RATE_OF = 8  # past reports the beat rate counts
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,33 @@ def typical_move(events: list[EarningsEvent], closes: dict[date, Decimal],
     return (sum(moves, Decimal(0)) / len(moves), len(moves)) if moves else (None, 0)
 
 
+def surprise(e: EarningsEvent) -> Decimal | None:
+    """Reported EPS against the analysts' estimate, in %; None until both are known."""
+    if e.eps_reported is None or not e.eps_estimate:
+        return None
+    return (e.eps_reported - e.eps_estimate) / abs(e.eps_estimate) * 100
+
+
+def track(events: list[EarningsEvent], before: datetime,
+          closes: dict[date, Decimal]) -> dict[str, Any]:
+    """The reports before `before` that had an estimate: the last few with their result and
+    move, and how often the estimate was met or beaten. History, not a forecast."""
+    scored = [e for e in events if e.when < before and surprise(e) is not None]
+    counted = scored[-RATE_OF:]
+    return {
+        "last": [{"date": e.when.replace(tzinfo=UTC).astimezone(NEW_YORK).date().isoformat(),
+                  "result": _result(e), "surprise_pct": _str(surprise(e)),
+                  "move_pct": _str(report_move(e, closes))}
+                 for e in reversed(scored[-TRACK_SHOWN:])],
+        "beats": sum(1 for e in counted if _result(e) != "miss"), "of": len(counted)}
+
+
+def _result(e: EarningsEvent) -> str:
+    assert e.eps_reported is not None and e.eps_estimate is not None
+    return ("beat" if e.eps_reported > e.eps_estimate else
+            "in_line" if e.eps_reported == e.eps_estimate else "miss")
+
+
 def instruments(book: Book, watched: dict[str, str]) -> list[Instrument]:
     """Held positions (ETFs included, for dividends) and watched stocks not already held."""
     values = {p.ticker: p.value for p in book.positions}
@@ -98,8 +128,6 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
                 if not start <= day <= end:
                     continue
                 past = e.eps_reported is not None
-                surprise = ((e.eps_reported - e.eps_estimate) / abs(e.eps_estimate) * 100
-                            if past and e.eps_estimate and e.eps_reported is not None else None)
                 timed = session(e.when)
                 rows.append({**common, "date": day.isoformat(), "kind": "earnings",
                              "session": timed,
@@ -107,7 +135,9 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
                              .strftime("%H:%M") if timed else None,
                              "eps_estimate": _str(e.eps_estimate),
                              "eps_reported": _str(e.eps_reported),
-                             "surprise_pct": _str(surprise),
+                             "surprise_pct": _str(surprise(e)),
+                             "result": _result(e) if surprise(e) is not None else None,
+                             "track": track(events, e.when, closes),
                              "move_pct": _str(report_move(e, closes)) if past else None,
                              "typical_move_pct": _str(typical), "typical_of": count,
                              "swing_eur": _str(item.value * typical / 100)
@@ -123,3 +153,45 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
 
 def _str(value: Decimal | None) -> str | None:
     return None if value is None else str(round(value, 2))
+
+
+SESSION_WORDS = {"before_open": "before the US open", "during": "during the US session",
+                 "after_close": "after the US close"}
+RESULT_WORDS = {"beat": "beat", "in_line": "in line", "miss": "miss"}
+
+
+def reminder(rows: list[dict[str, Any]], footer: str) -> Email | None:
+    """The evening before: one email for every held stock that reports tomorrow."""
+    if not rows:
+        return None
+    body: list[str] = []
+    for r in rows:
+        when = SESSION_WORDS[r["session"]] if r["session"] else "time not announced"
+        if r["berlin_time"]:
+            when += f" ({r['berlin_time']} Berlin)"
+        body.append(f"{r['key']} {r['name']}: {when}")
+        if r["eps_estimate"] is not None:
+            body.append(f"  EPS expected: {r['eps_estimate']}")
+        t = r["track"]
+        if t["last"]:
+            last = ", ".join(f"{RESULT_WORDS[x['result']]} {_signed(x['surprise_pct'])}"
+                             + (f" (stock {_signed(x['move_pct'])})" if x["move_pct"] else "")
+                             for x in t["last"])
+            body.append(f"  Last {len(t['last'])} reports, newest first: {last}")
+            body.append(f"  Met or beat the estimate {t['beats']} of the last {t['of']} times")
+        if r["typical_move_pct"] is not None:
+            stake = (f" ≈ ±€{Decimal(r['swing_eur']):,.0f} for your "
+                     f"{Decimal(r['weight_pct']):.1f}% position"
+                     if r["swing_eur"] is not None and r["weight_pct"] is not None else "")
+            body.append(f"  Typically moves ±{Decimal(r['typical_move_pct']):.1f}% on the day{stake}")
+        body.append("")
+    body.append("The track record is history, not a forecast. " + footer)
+    names = ", ".join(r["key"] for r in rows)
+    return Email(f"Earnings tomorrow: {names}", "\n".join(body), screen="calendar")
+
+
+def _signed(value: str | None) -> str:
+    if value is None:
+        return "–"
+    n = Decimal(value)
+    return f"{'+' if n > 0 else '−' if n < 0 else ''}{abs(n):.1f}%"
