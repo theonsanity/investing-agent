@@ -158,7 +158,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         changed = books.save_roles(engine, book)
         if changed:
             mailer.send(Email("Portfolio roles changed", "\n".join(
-                [f"{t}: {c}" for t, c in sorted(changed.items())] + ["", FOOTER])))
+                [f"{t}: {c}" for t, c in sorted(changed.items())] + ["", FOOTER]),
+                screen="holdings"))
         snapshot_quietly()
         return {"changed": changed}
 

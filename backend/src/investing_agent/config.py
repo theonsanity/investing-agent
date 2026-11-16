@@ -5,6 +5,7 @@ Database, one of:
   AURORA_CLUSTER_ARN + AURORA_SECRET_ARN (+ AURORA_DATABASE, default "investing")
                                                  Aurora through the RDS Data API (no VPC)
 Email: ALERT_EMAIL_FROM + ALERT_EMAIL_TO send through SES; without them emails are logged.
+APP_URL: the web app's address; emails then end with a link straight to the right screen.
 SEC_CONTACT_EMAIL: SEC EDGAR asks for a contact in the User-Agent; without it, no press releases.
 """
 
@@ -37,7 +38,8 @@ def engine_from_env() -> sa.Engine:
 
 def mailer_from_env() -> EmailSender:
     sender, recipient = os.environ.get("ALERT_EMAIL_FROM"), os.environ.get("ALERT_EMAIL_TO")
-    return SesSender(sender, recipient) if sender and recipient else LogSender()
+    app_url = os.environ.get("APP_URL")
+    return SesSender(sender, recipient, app_url) if sender and recipient else LogSender(app_url)
 
 
 def edgar_from_env() -> Edgar | None:
