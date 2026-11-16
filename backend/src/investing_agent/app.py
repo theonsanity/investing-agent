@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import (benchmark, inputs, live, pretrade, scalable, scoring, sws_export,
+from investing_agent import (benchmark, events, inputs, live, pretrade, scalable, scoring, sws_export,
                              tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
@@ -24,7 +24,7 @@ from investing_agent.market_store import StoredMarket
 from investing_agent.inputs import thresholds
 from investing_agent.rules import (FOOTER, RULE_NAMES, SEVERITY, Finding, Review, evaluate,
                                     explain)
-from investing_agent.store import broker_rows, settings, uploads, watchlist
+from investing_agent.store import broker_rows, instruments, settings, uploads, watchlist
 
 log = logging.getLogger(__name__)
 
@@ -373,6 +373,41 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         market.fill(watched)
         return {"refreshed": len(isins | watched)}
 
+    def watched_names() -> dict[str, str]:
+        with engine.connect() as db:
+            found = db.execute(sa.select(watchlist.c.isin, instruments.c.name).select_from(
+                watchlist.outerjoin(instruments, instruments.c.isin == watchlist.c.isin))).all()
+        unfetched = set(market.missing(isin for isin, _ in found))
+        names: dict[str, str] = {}
+        for isin, name in found:
+            company = None if name or isin in unfetched else market.fundamentals(isin)
+            names[isin] = name or (company.name if company else isin)
+        return names
+
+    @app.get("/calendar")
+    def get_calendar(days: int = 90) -> dict[str, Any]:
+        """Earnings reports and dividends of holdings and the watchlist, two weeks back to
+        `days` ahead, each with your stake and the stock's typical report-day move."""
+        book, _ = current_book()
+        today = clock().date()
+        watched = watched_names()
+        # Only what is stored: a stock watched today is fetched by tonight's jobs, not here.
+        unfetched = set(market.missing(
+            [line.isin for p in book.positions for line in p.lines] + list(watched)))
+        items = [i for i in events.instruments(book, watched)
+                 if not set(i.isins) <= unfetched]
+        return {"today": today.isoformat(), "days": days, "footer": FOOTER,
+                "events": events.calendar(market, items, today, min(max(days, 7), 365))}
+
+    @app.post("/jobs/refresh-calendar")
+    def refresh_calendar() -> dict[str, Any]:
+        """Nightly: dividend dates for holdings and the watchlist (earnings dates come with
+        refresh-market)."""
+        book, _ = current_book()
+        isins = {line.isin for p in book.positions for line in p.lines} | set(watched_names())
+        market.refresh_dividends(isins)
+        return {"refreshed": len(isins)}
+
     @app.post("/jobs/evening-check")
     def evening_check() -> dict[str, Any]:
         """After the close: all 12 rules on closing prices; email what changed; save the
@@ -392,7 +427,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return snapshot()
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
-            "evening-check": evening_check, "live-check": live_check, "snapshot": snapshot_job,
+            "evening-check": evening_check, "refresh-calendar": refresh_calendar, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):
         app.add_api_route(f"/jobs/{name}", jobs[name], methods=["POST"])

@@ -15,13 +15,13 @@ import time
 from collections.abc import Sequence
 from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import requests
 import yfinance as yf  # type: ignore[import-untyped]
 
-from investing_agent.market import (EarningsEvent, Fundamentals, Listing, NewsItem, Release,
+from investing_agent.market import (DividendEvent, EarningsEvent, Fundamentals, Listing, NewsItem, Release,
                                     Series, close_on_or_before)
 from investing_agent.sec import Edgar
 
@@ -37,6 +37,8 @@ NEARLY_COMPLETE = 0.9  # share of the longest history a US listing needs to be p
 XETRA_COMPOSITE = "GR"  # OpenFIGI's German composite code; Yahoo lists it as <ticker>.DE
 FIGI_BATCH = 10  # jobs per OpenFIGI request without an API key
 FIGI_PAUSE = 2.5  # seconds between requests: the free tier allows 25 a minute
+DIVIDEND_CURRENCY = {"HK": "HKD", "L": "GBp", "SW": "CHF", "T": "JPY", "AS": "EUR", "PA": "EUR",
+                     "MI": "EUR", "MC": "EUR", "CO": "DKK", "ST": "SEK", "OL": "NOK"}
 STOCK_TYPES = {"Common Stock", "Depositary Receipt"}  # OpenFIGI securityType2
 
 
@@ -229,6 +231,34 @@ class YahooMarket:
                     break
             self._earnings_cache[isin] = found  # ETFs and many listings have none
         return self._earnings_cache[isin]
+
+    def dividends(self, isin: str) -> list[DividendEvent]:
+        """Paid dividends of the last year from the price history, and the next one from
+        Yahoo's calendar (its amount is the last one paid: companies rarely announce early)."""
+        for ticker in (self._tickers(isin) or ())[::-1]:
+            try:
+                symbol = yf.Ticker(ticker)
+                paid = symbol.dividends  # None or empty for listings without dividends
+                paid_items = list(paid.items()) if paid is not None else []
+                upcoming = symbol.calendar
+            except Exception:  # noqa: BLE001 - Yahoo raises for listings without data
+                continue
+            if not isinstance(upcoming, dict):  # None, or a table for some listings
+                upcoming = {}
+            year_ago = date.today() - timedelta(days=365)
+            # Dividends are paid in the listing's currency; prices are converted, these not.
+            currency = DIVIDEND_CURRENCY.get(ticker.rsplit(".", 1)[-1], _currency(ticker))
+            found = {ts.date(): DividendEvent(ts.date(), None, _decimal(amount), currency)
+                     for ts, amount in paid_items if ts.date() >= year_ago}
+            ex, pay = upcoming.get("Ex-Dividend Date"), upcoming.get("Dividend Date")
+            if isinstance(ex, date):
+                last = found[max(found)].amount if found else None
+                known = found.get(ex)
+                found[ex] = DividendEvent(ex, pay if isinstance(pay, date) else None,
+                                          known.amount if known else last, currency)
+            if found:
+                return [found[d] for d in sorted(found)]
+        return []
 
     def sector(self, isin: str) -> str | None:
         if isin not in self._sector_cache:

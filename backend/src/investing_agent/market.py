@@ -22,6 +22,15 @@ class EarningsEvent:
 
 
 @dataclass(frozen=True)
+class DividendEvent:
+    """A dividend: you must hold the stock before `ex_date` to receive it."""
+    ex_date: date
+    pay_date: date | None  # announced payment date; unknown for most past dividends
+    amount: Decimal | None  # per share, in `currency`; for an announced one, the last paid
+    currency: str | None
+
+
+@dataclass(frozen=True)
 class Listing:
     """What an ISIN is, from an identifier lookup: only stocks enter the universe."""
     name: str
@@ -100,6 +109,10 @@ class MarketData(Protocol):
 
     def earnings_events(self, isin: str) -> list[EarningsEvent]:
         """Past and announced earnings reports with estimates, oldest first."""
+        ...
+
+    def dividends(self, isin: str) -> list[DividendEvent]:
+        """The last year's dividends and the next announced one, oldest first."""
         ...
 
     def earnings_release(self, isin: str, since: datetime) -> Release | None:

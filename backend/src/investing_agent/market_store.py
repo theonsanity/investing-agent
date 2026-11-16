@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import time
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime, timedelta
@@ -19,10 +20,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent.market import (EarningsEvent, Fundamentals, Listing, MarketData, NewsItem,
+from investing_agent.market import (DividendEvent, EarningsEvent, Fundamentals, Listing, MarketData, NewsItem,
                                     Release)
-from investing_agent.store import market_events, market_fundamentals, market_series
+from investing_agent.store import market_dividends, market_events, market_fundamentals, market_series
 
+log = logging.getLogger(__name__)
 OVERLAP = timedelta(days=7)  # re-fetch the last week on refresh: late corrections, splits
 CACHE_FOR = 600.0  # seconds; the refresh jobs run in another process
 PAGE_BYTES = 500_000  # per query: a Data API response is capped at 1 MB, with some overhead
@@ -42,6 +44,7 @@ class StoredMarket:
         self.engine, self.source, self.history_start = engine, source, history_start
         self._series: dict[str, _Series] = {}
         self._fundamentals: dict[str, Fundamentals | None] = {}
+        self._dividends: dict[str, list[DividendEvent]] = {}
         self._loaded_at = -CACHE_FOR
 
     # Reads -----------------------------------------------------------------------------
@@ -57,6 +60,11 @@ class StoredMarket:
 
     def earnings_events(self, isin: str) -> list[EarningsEvent]:
         return self._get(isin).events
+
+    def dividends(self, isin: str) -> list[DividendEvent]:
+        """Stored only: fetched by refresh_dividends (nightly), never while a screen waits."""
+        self._load()
+        return self._dividends.get(isin, [])
 
     def news(self, isin: str) -> list[NewsItem]:
         """Headlines are read fresh from the source: they only matter on the day."""
@@ -132,7 +140,9 @@ class StoredMarket:
                 for isin, data in db.execute(sa.select(market_fundamentals)
                                              .where(market_fundamentals.c.isin.in_(page))):
                     fundamentals[isin] = _from_json(data)
-        self._series, self._fundamentals = series, fundamentals
+            dividends = {isin: _dividends_from_json(events) for isin, events
+                         in db.execute(sa.select(market_dividends))}
+        self._series, self._fundamentals, self._dividends = series, fundamentals, dividends
         self._loaded_at = time.monotonic()
 
     # Writes (refresh jobs, and the first look at a new instrument) ----------------------
@@ -149,6 +159,21 @@ class StoredMarket:
         """Weekly: statements change quarterly, estimates more often but slowly."""
         for isin in sorted(set(isins)):
             self._fetch_fundamentals(isin)
+
+    def refresh_dividends(self, isins: Iterable[str]) -> None:
+        """Nightly, for holdings and the watchlist: paid and announced dividends."""
+        self._load()
+        for isin in sorted(set(isins)):
+            try:
+                found = self.source.dividends(isin)
+            except Exception:  # noqa: BLE001 - keep the stored dates; try again tomorrow
+                log.exception("Dividend dates for %s failed", isin)
+                continue
+            events = json.dumps([dataclasses.asdict(d) for d in found], default=str)
+            with self.engine.begin() as db:
+                db.execute(insert(market_dividends).values(isin=isin, events=events)
+                           .on_conflict_do_update(index_elements=["isin"], set_={"events": events}))
+            self._dividends[isin] = found
 
     def _fetch(self, isin: str, start: date) -> None:
         closes = dict(self._series[isin].closes) if isin in self._series else {}
@@ -204,6 +229,13 @@ def _events_from_json(text: str) -> list[EarningsEvent]:
 
     return [EarningsEvent(datetime.fromisoformat(e["when"]), number(e["eps_estimate"]),
                           number(e["eps_reported"])) for e in json.loads(text)]
+
+
+def _dividends_from_json(text: str) -> list[DividendEvent]:
+    return [DividendEvent(date.fromisoformat(d["ex_date"]),
+                          date.fromisoformat(d["pay_date"]) if d["pay_date"] else None,
+                          None if d["amount"] is None else Decimal(d["amount"]), d["currency"])
+            for d in json.loads(text)]
 
 
 def _from_json(text: str) -> Fundamentals | None:
