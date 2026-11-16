@@ -110,7 +110,7 @@ def email(new: list[Finding], cleared: list[str], priced_at: str | None) -> Emai
     if priced_at:
         body += ["", f"Prices: {priced_at}."]
     body += ["", FOOTER]
-    return Email(f"Portfolio rules: {', '.join(parts)}", "\n".join(body))
+    return Email(f"Portfolio rules: {', '.join(parts)}", "\n".join(body), screen="rules")
 
 
 def latest_quotes(blobs: Blobs) -> tuple[datetime, dict[str, Decimal]] | None:

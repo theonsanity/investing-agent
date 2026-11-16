@@ -7,6 +7,7 @@ type Tokens = { idToken: string; refreshToken?: string; expiresAt: number }
 
 const TOKENS = 'ia.tokens'
 const VERIFIER = 'ia.pkce'
+const RETURN_TO = 'ia.return' // the screen (#rules, …) to come back to after sign-in
 let config: AuthConfig | null | undefined
 
 async function loadConfig(): Promise<AuthConfig | null> {
@@ -50,6 +51,7 @@ export async function signIn(): Promise<void> {
   if (!c) return
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
   sessionStorage.setItem(VERIFIER, verifier)
+  sessionStorage.setItem(RETURN_TO, window.location.hash)
   const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
   const query = new URLSearchParams({
     response_type: 'code', client_id: c.clientId, redirect_uri: c.redirectUri,
@@ -72,7 +74,9 @@ export async function completeSignIn(): Promise<void> {
   const verifier = sessionStorage.getItem(VERIFIER) ?? ''
   sessionStorage.removeItem(VERIFIER)
   await tokenRequest(c, { grant_type: 'authorization_code', code, redirect_uri: c.redirectUri, code_verifier: verifier })
-  window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+  const returnTo = sessionStorage.getItem(RETURN_TO) ?? ''
+  sessionStorage.removeItem(RETURN_TO)
+  window.history.replaceState(null, '', window.location.pathname + (window.location.hash || returnTo))
 }
 
 /** The Authorization header for API calls; null when signed out. Locally: an empty object. */

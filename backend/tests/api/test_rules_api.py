@@ -115,6 +115,7 @@ def test_live_check_alerts_once_and_never_touches_the_database(
     assert "NVDA is 12.5% of the portfolio: trim €468 to get back to 8%" in outbox.sent[0].body
     assert "live quotes at 15:40 Berlin" in outbox.sent[0].body
     assert outbox.sent[0].body.endswith("not financial advice.")
+    assert outbox.sent[0].screen == "rules"
 
     market.live[NVIDIA] = Decimal(135)
     assert portfolio.post("/jobs/live-check").json()["alerted"] == []

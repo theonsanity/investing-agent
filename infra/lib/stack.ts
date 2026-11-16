@@ -175,6 +175,8 @@ export class InvestingAgentStack extends Stack {
       })),
     })
     const appUrl = `https://${distribution.distributionDomainName}/`
+    // Emails end with a link straight to the screen they are about.
+    jobs.addEnvironment('APP_URL', appUrl)
 
     const client = users.addClient('Web', {
       generateSecret: false,
