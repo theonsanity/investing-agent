@@ -110,3 +110,16 @@ def test_the_evening_before_a_report_you_get_an_email(
         "  Met or beat the estimate 2 of the last 2 times",
         "  Typically moves ±7.5% on the day ≈ ±€68 for your 9.0% position",
     ]
+
+
+def test_a_past_report_shows_what_the_stock_did_since_and_what_it_did_to_you(
+        portfolio: TestClient, market: FakeMarket) -> None:  # noqa: F811
+    # Micron reported before the open: 100 the close before, 110 now.
+    market.events[MICRON] = [report("2026-10-01T12:00:00", "1.0", "1.2")]
+    portfolio.post("/jobs/refresh-market")
+
+    mu = next(e for e in portfolio.get("/calendar").json()["events"] if e["key"] == "MU")
+
+    assert (mu["result"], mu["move_pct"], mu["since_pct"]) == ("beat", "4.00", "10.00")
+    value = Decimal(mu["value"])
+    assert Decimal(mu["since_eur"]) == round(value - value / Decimal("1.1"), 2)

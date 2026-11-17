@@ -59,6 +59,18 @@ def report_move(event: EarningsEvent, closes: dict[date, Decimal]) -> Decimal | 
     return (after / before - 1) * 100
 
 
+def move_since(event: EarningsEvent, closes: dict[date, Decimal], today: date) -> Decimal | None:
+    """What the stock did from the close before the report to the latest close, in %."""
+    day = event.when.replace(tzinfo=UTC).astimezone(NEW_YORK).date()
+    if session(event.when) == "after_close":
+        day += timedelta(days=1)
+    before = close_on_or_before(closes, day - timedelta(days=1))
+    now = close_on_or_before(closes, today)
+    if not before or now is None or day > today:
+        return None
+    return (now / before - 1) * 100
+
+
 def typical_move(events: list[EarningsEvent], closes: dict[date, Decimal],
                  today: date) -> tuple[Decimal | None, int]:
     """The average absolute report-day move of the last reports, and how many it averages."""
@@ -127,7 +139,8 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
                 day = e.when.replace(tzinfo=UTC).astimezone(NEW_YORK).date()
                 if not start <= day <= end:
                     continue
-                past = e.eps_reported is not None
+                past = day <= today
+                since = move_since(e, closes, today) if past else None
                 timed = session(e.when)
                 rows.append({**common, "date": day.isoformat(), "kind": "earnings",
                              "session": timed,
@@ -139,6 +152,10 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
                              "result": _result(e) if surprise(e) is not None else None,
                              "track": track(events, e.when, closes),
                              "move_pct": _str(report_move(e, closes)) if past else None,
+                             "since_pct": _str(since),
+                             # What the move since the report did to the position's value.
+                             "since_eur": _str(item.value - item.value / (1 + since / 100))
+                             if item.value is not None and since is not None else None,
                              "typical_move_pct": _str(typical), "typical_of": count,
                              "swing_eur": _str(item.value * typical / 100)
                              if item.value is not None and typical is not None else None})

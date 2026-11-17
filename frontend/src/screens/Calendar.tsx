@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, ROLE_LABELS, type CalendarEvent } from '../api'
-import { eur, pct, tone } from '../format'
+import { eur, pct, pctText, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 
@@ -25,11 +25,17 @@ function Detail({ e, past }: { e: CalendarEvent; past: boolean }) {
       {e.kind === 'ex_dividend' && !past ? <span className="muted"> · hold it the day before to get it</span> : null}</>
   }
   const when = e.session ? `${SESSION[e.session]}${e.berlin_time ? ` (${e.berlin_time} Berlin)` : ''}` : 'time not announced'
-  if (e.eps_reported != null) {
+  if (past) {
+    const result = e.result === 'beat' ? 'beat' : e.result === 'miss' ? 'missed' : e.result === 'in_line' ? 'met' : null
     return <>
-      EPS {e.eps_reported} vs {e.eps_estimate ?? '–'} expected
-      {e.surprise_pct != null ? <> · <span className={tone(e.surprise_pct)}>{Number(e.surprise_pct) >= 0 ? 'beat' : 'miss'} {pct(e.surprise_pct, true)}</span></> : null}
-      {e.move_pct != null ? <> · stock <span className={tone(e.move_pct)}>{pct(e.move_pct, true)}</span> on the day</> : null}
+      {e.eps_reported != null
+        ? <>EPS {e.eps_reported} vs {e.eps_estimate ?? '–'} expected
+          {result ? <> · <span className={tone(e.surprise_pct)}>{result} the estimate{e.result !== 'in_line' ? ` by ${pctText(e.surprise_pct)}` : ''}</span></> : null}</>
+        : <span className="muted">result not in yet</span>}
+      <div>
+        Stock: {e.move_pct != null ? <><span className={tone(e.move_pct)}>{pct(e.move_pct, true)}</span> on the day</> : <span className="muted">no move yet</span>}
+        {e.since_pct != null ? <> · <span className={tone(e.since_pct)}>{pct(e.since_pct, true)}</span> since the report</> : null}
+      </div>
     </>
   }
   return <>
@@ -58,11 +64,13 @@ function Track({ e }: { e: CalendarEvent }) {
   </>
 }
 
-function Stake({ e }: { e: CalendarEvent }) {
+function Stake({ e, past }: { e: CalendarEvent; past: boolean }) {
   if (!e.held) return <span className="muted">watchlist</span>
   return <>
     {pct(e.weight_pct)}{e.role ? <span className="muted"> · {ROLE_LABELS[e.role] ?? e.role}</span> : null}
-    {e.kind === 'earnings' && e.eps_reported == null && e.swing_eur != null
+    {e.kind === 'earnings' && e.since_eur != null
+      ? <div className={tone(e.since_eur)} title="What the stock's move since the report did to your position">{Number(e.since_eur) >= 0 ? '+' : '−'}{eur(String(Math.abs(Number(e.since_eur))))} since</div> : null}
+    {e.kind === 'earnings' && !past && e.swing_eur != null
       ? <div className="muted" title="Your position × the stock's typical report-day move">≈ ±{eur(e.swing_eur)} on the day</div> : null}
   </>
 }
@@ -83,7 +91,7 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
               <td className="nowrap">{KIND[e.kind]}</td>
               <td><Detail e={e} past={day.past} /></td>
               <td className="nowrap"><Track e={e} /></td>
-              <td className="nowrap"><Stake e={e} /></td>
+              <td className="nowrap"><Stake e={e} past={day.past} /></td>
             </tr>
           )
         })}
@@ -125,14 +133,14 @@ export default function Calendar() {
               much (newest first; hover for the date and the stock's move that day). "Met 7 of last 8" counts how
               often the estimate was met or beaten: a track record, not a forecast.
               <br />📊 earnings report · ✂️ ex-dividend: you must hold the stock the day before this date to get the
-              dividend · 💶 dividend paid. Past reports show the result: EPS reported against the analysts' estimate,
-              and the stock's move on the day. Times come from Yahoo and can shift until the company confirms them.
+              dividend · 💶 dividend paid. Past reports show the result (EPS reported against the analysts'
+              estimate), the stock's move on the day and since the report, and what that did to your position. Times come from Yahoo and can shift until the company confirms them.
             </p>
             <div className="section-head"><h2>Coming up</h2><span className="count">{upcoming.length} events</span></div>
             {upcoming.length ? <Events rows={upcoming} today={data.today} />
               : <p className="state">Nothing in the next {data.days} days. Dates are refreshed every evening.</p>}
             {recent.length ? <>
-              <div className="section-head"><h2>Reported in the last two weeks</h2><span className="count">{recent.length} events</span></div>
+              <div className="section-head"><h2>What happened in the last two weeks</h2><span className="count">{recent.length} events</span></div>
               <Events rows={recent} today={data.today} />
             </> : null}
             <p className="note">{data.footer}</p>
