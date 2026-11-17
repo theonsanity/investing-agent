@@ -128,7 +128,7 @@ export type CalendarEvent = {
   // earnings
   session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
   eps_estimate?: string | null; eps_reported?: string | null; surprise_pct?: string | null
-  move_pct?: string | null; typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
+  move_pct?: string | null; since_pct?: string | null; since_eur?: string | null; typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
   result?: EarningsResult | null
   // the reports before this one: the last 3, newest first, and how often the estimate was met or beaten
   track?: { last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number }
