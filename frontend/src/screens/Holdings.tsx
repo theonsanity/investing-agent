@@ -58,7 +58,7 @@ function SignalCell({ p }: { p: ReviewPosition }) {
 function reasons(data: Review, ticker: string): string {
   const mine = data.findings.filter((f) => f.subject === ticker)
   if (!mine.length) return 'No rule flags this position'
-  return mine.map((f) => `${f.status === 'BREACH' ? 'Breach' : 'Warning'} ${f.rule} ${f.name}: ${f.message}`).join('\n')
+  return mine.map((f) => [`${f.status === 'BREACH' ? 'Breach' : 'Warning'} ${f.rule} ${f.name}: ${f.message}`, ...(f.options ?? []).map((o) => `  → ${o}`)].join('\n')).join('\n')
 }
 
 function Table({ data, reload }: { data: Review; reload: () => void }) {

@@ -30,7 +30,7 @@ export type SwsExportResult = {
 
 export type Finding = {
   rule: string; name: string; status: Status; subject: string; message: string
-  measured: string | null; threshold: string | null; unit: '%' | 'EUR' | 'count'; new: boolean | null
+  measured: string | null; threshold: string | null; unit: '%' | 'EUR' | 'count'; options: string[]; new: boolean | null
 }
 export type ReviewPosition = {
   ticker: string; name: string; isins: string[]; etf: boolean; value: string | null; weight: string | null
