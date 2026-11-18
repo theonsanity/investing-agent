@@ -81,6 +81,7 @@ def _finding(f: Finding, known: dict[str, str] | None = None) -> dict[str, Any]:
         else _percent(f.threshold))
     return {"rule": f.rule, "name": RULE_NAMES[f.rule], "status": f.status, "subject": f.subject,
             "message": f.message, "measured": measured, "threshold": threshold, "unit": f.unit,
+            "options": list(f.options),
             "new": None if known is None else SEVERITY[f.status] > SEVERITY[known.get(f.key, "OK")]}
 
 

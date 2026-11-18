@@ -27,6 +27,7 @@ RULE_NAMES = {
     "R11": "Build in thirds", "R12": "Drawdown brake",
 }
 FOOTER = "Rule check against your own framework — not financial advice."
+OPTIONS_NOTE = "Options your own rules point to — you decide, nothing is traded for you."
 MISSING = "data missing"
 
 
@@ -40,6 +41,7 @@ class Finding:
     threshold: Decimal | None = None
     unit: Literal["%", "EUR", "count"] = "%"
     higher_is_worse: bool = True
+    options: tuple[str, ...] = ()  # concrete next steps to consider, in the framework's terms
 
     @property
     def key(self) -> str:
@@ -145,6 +147,16 @@ def pct(value: Decimal) -> str:
     return f"{value:.1f}%"
 
 
+def _shares_for(p: Position, amount: Decimal) -> str:
+    """'≈ 3 shares' for an amount in EUR at today's price, or '' when unknown."""
+    held = sum((line.shares for line in p.lines), Decimal(0))
+    value = p.value
+    if not held or not value:
+        return ""
+    n = amount / (value / held)
+    return f" (≈ {n:,.0f} share{'' if round(n) == 1 else 's'})" if n >= 1 else f" (≈ {n:.2f} shares)"
+
+
 @dataclass
 class _Context:
     book: Book
@@ -192,7 +204,13 @@ def _r1(c: _Context) -> list[Finding]:
                 f"{p.ticker} {eur(value)} is above its size for {LABELS[role]} at "
                 f"{pct(vol)} weekly volatility ({eur(largest * mult)} + "
                 f"{c.limits.vol_tolerance_pct:.0f}%): no new money",
-                value, allowed, "EUR"))
+                value, allowed, "EUR",
+                options=(f"Hold it and skip new buys of {p.ticker} until it is back under "
+                         f"{eur(allowed)}",
+                         f"Or trim about {eur(value - largest * mult)}"
+                         f"{_shares_for(p, value - largest * mult)} to its normal size of "
+                         f"{eur(largest * mult)}",
+                         "Re-check after a fresh SWS export: lower volatility raises the size")))
     return (found + c.missing("R1", "A role (company data to score)", no_sws)
             + c.missing("R1", "Weekly volatility", no_vol))
 
@@ -208,13 +226,30 @@ def _r2(c: _Context) -> list[Finding]:
             found.append(Finding("R2", "BREACH", p.ticker,
                                  f"{p.ticker} is {pct(weight)} of the portfolio: trim "
                                  f"{eur(trim)} to get back to {rule.trim_to_pct:.0f}%",
-                                 weight, rule.breach_pct))
+                                 weight, rule.breach_pct,
+                                 options=(f"Trim {p.ticker} by about {eur(trim)}"
+                                          f"{_shares_for(p, trim)} to get back to "
+                                          f"{rule.trim_to_pct:.0f}%",
+                                          f"Or add new money elsewhere until {p.ticker} is under "
+                                          f"{rule.breach_pct:.0f}% — no sale needed",
+                                          "Run the sale through Check a trade first: R10 flags "
+                                          "selling soon after a buy")))
         elif weight > rule.warn_pct:
             found.append(Finding("R2", "WARN", p.ticker,
                                  f"{p.ticker} is {pct(weight)} of the portfolio: no new money",
-                                 weight, rule.warn_pct))
+                                 weight, rule.warn_pct,
+                                 options=(f"Hold {p.ticker}, but put new money elsewhere",
+                                          f"At {rule.breach_pct:.0f}% the rule asks for a trim "
+                                          f"back to {rule.trim_to_pct:.0f}%")))
     unpriced = [p.ticker for p in c.book.positions if p.value is None]
     return found + c.missing("R2", "A recent price", unpriced)
+
+
+def _r3_options(p: Position, floor: Decimal) -> tuple[str, ...]:
+    gap = floor - (p.value or Decimal(0))
+    return (f"Build it: add about {eur(gap)}{_shares_for(p, gap)} to reach {eur(floor)}",
+            f"Or exit {p.ticker} ({eur(p.value or Decimal(0))}) if you no longer want to own it",
+            "Or mark it Speculative in Holdings if that is what it is: small is fine there")
 
 
 def _r3(c: _Context) -> list[Finding]:
@@ -231,12 +266,14 @@ def _r3(c: _Context) -> list[Finding]:
             found.append(Finding("R3", "BREACH", p.ticker,
                                  f"{p.ticker} {eur(p.value)} has been under "
                                  f"{eur(limits.min_position_eur)} since {since}: build or exit now",
-                                 p.value, limits.min_position_eur, "EUR", higher_is_worse=False))
+                                 p.value, limits.min_position_eur, "EUR", higher_is_worse=False,
+                                 options=_r3_options(p, limits.min_position_eur)))
         else:
             found.append(Finding("R3", "WARN", p.ticker,
                                  f"{p.ticker} {eur(p.value)} is under "
                                  f"{eur(limits.min_position_eur)}: build or exit by {deadline}",
-                                 p.value, limits.min_position_eur, "EUR", higher_is_worse=False))
+                                 p.value, limits.min_position_eur, "EUR", higher_is_worse=False,
+                                 options=_r3_options(p, limits.min_position_eur)))
     return found
 
 
@@ -247,7 +284,10 @@ def _r4(c: _Context) -> list[Finding]:
     return [Finding("R4", "BREACH", PORTFOLIO,
                     f"{count} single stocks, more than {c.limits.max_stocks}: a new stock "
                     f"needs a sale of another", Decimal(count), Decimal(c.limits.max_stocks),
-                    "count")]
+                    "count",
+                    options=(f"Exit {count - c.limits.max_stocks} of your smallest or weakest "
+                             f"stocks (see R3 and the scores in Holdings)",
+                             "Before buying a new stock, pick the one it replaces"))]
 
 
 def _exposure(c: _Context, rule: str, kind: Literal["theme", "sub", "country"]
@@ -281,12 +321,28 @@ def _exposure(c: _Context, rule: str, kind: Literal["theme", "sub", "country"]
             found.append(Finding(rule, "BREACH", key,
                                  f"The {label} {key} is {pct(share)} of the portfolio, over "
                                  f"{band.breach_pct:.0f}%: no new money into it",
-                                 share, band.breach_pct))
+                                 share, band.breach_pct,
+                                 options=(f"Stop adding to {key}: new money goes to other "
+                                          f"{label}s",
+                                          f"Or trim about {eur((share - band.breach_pct) * c.total / 100)} "
+                                          f"from its largest positions to get under "
+                                          f"{band.breach_pct:.0f}%",
+                                          "Count ETFs too: their look-through weight adds to it")))
         elif share > band.warn_pct:
             found.append(Finding(rule, "WARN", key,
                                  f"The {label} {key} is {pct(share)} of the portfolio, near the "
-                                 f"{band.breach_pct:.0f}% cap", share, band.warn_pct))
+                                 f"{band.breach_pct:.0f}% cap", share, band.warn_pct,
+                                 options=(f"Prefer other {label}s for new money",
+                                          f"About {eur((band.breach_pct - share) * c.total / 100)} "
+                                          f"of room left before the cap")))
     return shares, found + c.missing(rule, "A theme map entry", unmapped)
+
+
+def _r8_options(p: Position, exit_pct: Decimal) -> tuple[str, ...]:
+    return (f"Write a rating note on {p.ticker}: is the reason you bought it still true?",
+            f"If it broke: consider exiting ({eur(p.value or Decimal(0))}) rather than waiting "
+            f"for {abs(exit_pct):.0f}% down",
+            "If it holds: say why in the note; no action needed beyond that")
 
 
 def _r8(c: _Context) -> list[Finding]:
@@ -308,24 +364,35 @@ def _r8(c: _Context) -> list[Finding]:
         if c.roles[p.ticker] == "Speculative" and change <= rule.spec_exit_pct:
             found.append(Finding("R8", "BREACH", p.ticker,
                                  f"Speculative {p.ticker} is {pct(change)} against cost: exit",
-                                 change, rule.spec_exit_pct, higher_is_worse=False))
+                                 change, rule.spec_exit_pct, higher_is_worse=False,
+                                 options=(f"Exit {p.ticker} ({eur(p.value)}): the rule for "
+                                          f"Speculative stocks has no review step",
+                                          "Note what went wrong in Ratings, for the next "
+                                          "speculative pick")))
         elif change <= rule.exit_pct and not fresh:
             found.append(Finding("R8", "BREACH", p.ticker,
                                  f"{p.ticker} is {pct(change)} against cost with no thesis note "
                                  f"in {rule.note_max_age_days} days: exit unless a fresh SWS "
-                                 f"case holds", change, rule.exit_pct, higher_is_worse=False))
+                                 f"case holds", change, rule.exit_pct, higher_is_worse=False,
+                                 options=(f"Exit {p.ticker} ({eur(p.value)}) if the reason you "
+                                          f"bought it no longer holds",
+                                          "Or pull fresh SWS numbers and write a rating note "
+                                          "that makes the case to keep it",
+                                          "Don't add to it while it is under review (R11)")))
         elif any(n.updated >= due - timedelta(days=rule.review_days) for n in notes):
             continue  # the written review is done
         elif today > due:
             found.append(Finding("R8", "BREACH", p.ticker,
                                  f"{p.ticker} is {pct(change)} against cost and its thesis "
                                  f"review was due {due}: write it now (a rating note)",
-                                 change, rule.review_pct, higher_is_worse=False))
+                                 change, rule.review_pct, higher_is_worse=False,
+                                 options=_r8_options(p, rule.exit_pct)))
         else:
             found.append(Finding("R8", "WARN", p.ticker,
                                  f"{p.ticker} is {pct(change)} against cost: write a thesis "
                                  f"review (a rating note) by {due}",
-                                 change, rule.review_pct, higher_is_worse=False))
+                                 change, rule.review_pct, higher_is_worse=False,
+                                 options=_r8_options(p, rule.exit_pct)))
     return found + c.missing("R8", "Cost basis", no_cost)
 
 
@@ -346,7 +413,10 @@ def _r9(c: _Context) -> list[Finding]:
         if rating is not None and rating.rating in SELL_RATINGS:
             found.append(Finding("R9", "BREACH", f"{t.ticker} {t.on}",
                                  f"Bought {t.ticker} on {t.on} while it was rated "
-                                 f"{rating.rating} (since {rating.updated})"))
+                                 f"{rating.rating} (since {rating.updated})",
+                                 options=(f"Decide whether to keep {t.ticker}: update its rating "
+                                          f"if your view changed, or plan the exit",
+                                          "Check a trade before the next buy catches this")))
     return found
 
 
@@ -363,13 +433,17 @@ def _r10(c: _Context) -> list[Finding]:
                 found.append(Finding("R10", "WARN", f"{later.ticker} {later.on}",
                                      f"Sold {later.ticker} on {later.on}, "
                                      f"{_days((later.on - earlier.on).days)} after buying it "
-                                     f"on {earlier.on}"))
+                                     f"on {earlier.on}",
+                                     options=("Nothing to undo: note in Ratings what made you "
+                                              "sell so early",)))
                 break
             if later.side == "buy" and earlier.side == "sell" and earlier.emptied:
                 found.append(Finding("R10", "WARN", f"{later.ticker} {later.on}",
                                      f"Bought {later.ticker} back on {later.on}, "
                                      f"{_days((later.on - earlier.on).days)} after selling all "
-                                     f"of it on {earlier.on}"))
+                                     f"of it on {earlier.on}",
+                                     options=("Write down what changed since you sold (a rating "
+                                              "note), so the rebuy has a reason",)))
                 break
     return found
 
@@ -393,7 +467,11 @@ def _r12(c: _Context) -> list[Finding]:
                     f"The portfolio is {pct(drawdown)} below its peak (brake on since {since}): "
                     f"new money only into {allowed} until it is back above "
                     f"{brake.release_pct:.0f}%", drawdown, brake.trigger_pct,
-                    higher_is_worse=False)]
+                    higher_is_worse=False,
+                    options=(f"Put new money only into {allowed} for now",
+                             "Hold the rest: the brake asks for no selling, only for no new "
+                             "risk",
+                             "Review the Speculative and Cyclical positions' theses"))]
 
 
 def evaluate(book: Book, limits: Thresholds | None = None) -> Review:

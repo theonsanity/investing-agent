@@ -87,7 +87,12 @@ export function Findings({ items, empty }: { items: Finding[]; empty: string }) 
             <td className="nowrap">{f.subject}{f.new ? <> <span className="tag">New</span></> : null}</td>
             <td className={`num ${f.status === 'BREACH' ? 'neg' : ''}`}>{measured(f)}</td>
             <td className="num muted">{threshold(f)}</td>
-            <td>{f.message}</td>
+            <td>
+              {f.message}
+              {f.options?.length ? (
+                <ul className="options">{f.options.map((o) => <li key={o}>{o}</li>)}</ul>
+              ) : null}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -188,7 +193,9 @@ function Body({ data }: { data: Review }) {
       <section>
         <div className="section-head"><h2>🔴 Breaches</h2><span className="count">{breaches.length}</span></div>
         <p className="note">
-          A rule is broken. "What to do" says what the rule asks; nothing new goes into it until it's fixed.
+          A rule is broken. "What to do" says what the rule asks; nothing new goes into it until it's fixed. The → lines
+          under it are options your own rules point to, with the amounts worked out — you decide, nothing is traded
+          for you, and it isn't financial advice.
           "Measured" is today's number and "Line" the threshold it crossed. "New" means you haven't had an email about
           it yet. Click a rule ID to read what the rule means.
         </p>

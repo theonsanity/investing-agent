@@ -23,7 +23,7 @@ from typing import Any, Protocol
 from investing_agent import book as books
 from investing_agent.mail import Email, EmailSender
 from investing_agent.market import MarketData
-from investing_agent.rules import FOOTER, PRICE_RULES, RULE_NAMES, SEVERITY, Finding, Review, evaluate
+from investing_agent.rules import FOOTER, OPTIONS_NOTE, PRICE_RULES, RULE_NAMES, SEVERITY, Finding, Review, evaluate
 
 SNAPSHOT = "snapshot.json"
 ALERTS = "alerts.json"
@@ -93,7 +93,8 @@ def alert_state(blobs: Blobs) -> dict[str, str]:
 
 
 def line(f: Finding) -> str:
-    return f"{ICON[f.status]} {f.rule} {RULE_NAMES[f.rule]}: {f.message}"
+    head = f"{ICON[f.status]} {f.rule} {RULE_NAMES[f.rule]}: {f.message}"
+    return "\n".join([head, *(f"   → {o}" for o in f.options)])
 
 
 def email(new: list[Finding], cleared: list[str], priced_at: str | None) -> Email:
@@ -105,6 +106,8 @@ def email(new: list[Finding], cleared: list[str], priced_at: str | None) -> Emai
     if cleared:
         parts.append(f"{ICON['OK']} {len(cleared)} cleared")
     body = [line(f) for f in sorted(new, key=lambda f: (-SEVERITY[f.status], f.rule))]
+    if any(f.options for f in new):
+        body += ["", OPTIONS_NOTE]
     if cleared:
         body += ["", "Cleared:"] + [f"{ICON['OK']} {key.replace(':', ' ', 1)}" for key in cleared]
     if priced_at:

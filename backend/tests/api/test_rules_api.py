@@ -50,10 +50,12 @@ def test_review_lists_breaches_first_with_their_numbers(portfolio: TestClient) -
 
     assert review["total"] == "10000.00"
     assert review["findings"][0]["status"] == "BREACH"
-    assert found["R2:MU"] | {"message": ""} == {
+    assert found["R2:MU"] | {"message": "", "options": []} == {
         "rule": "R2", "name": "Single-name cap", "status": "BREACH", "subject": "MU",
-        "message": "", "measured": "11.0", "threshold": "10.0", "unit": "%", "new": True}
+        "message": "", "measured": "11.0", "threshold": "10.0", "unit": "%", "new": True,
+        "options": []}
     assert "trim €300" in found["R2:MU"]["message"]
+    assert found["R2:MU"]["options"][0] == "Trim MU by about €300 (≈ 3 shares) to get back to 8%"
     assert found["R2:NVDA"]["status"] == "WARN"
     nvda = next(p for p in review["positions"] if p["ticker"] == "NVDA")
     assert (nvda["value"], nvda["cost"], nvda["return_pct"], nvda["status"]) == (
