@@ -219,5 +219,12 @@ export const api = {
     request<unknown>(`/inputs/ratings/${at(ticker)}`, json('PUT', { rating, note })),
   settings: () => request<Settings>('/settings'),
   saveSettings: (s: Settings) => request<Settings>('/settings', json('PUT', s)),
-  upload: (f: File) => request<ImportResult>('/imports/scalable', file(f)),
+  upload: async (f: File) => {
+    const result = await request<ImportResult>('/imports/scalable', file(f))
+    window.dispatchEvent(new Event(UPLOADED))
+    return result
+  },
 }
+
+/** Fired on window after a broker export is uploaded, so the masthead's age refreshes. */
+export const UPLOADED = 'scalable-uploaded'

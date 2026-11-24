@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from './api'
+import { api, UPLOADED } from './api'
 import { authEnabled, authHeader, signIn, signOut } from './auth'
 import { daysAgo, longDate, shortDateTime } from './format'
 import { useLoad } from './useLoad'
@@ -77,6 +77,11 @@ function Signed({ canSignOut }: { canSignOut: boolean }) {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+  const reloadStatus = status.reload
+  useEffect(() => {
+    window.addEventListener(UPLOADED, reloadStatus)
+    return () => window.removeEventListener(UPLOADED, reloadStatus)
+  }, [reloadStatus])
   useEffect(() => { document.title = `${SCREENS[screen].label} · Investing Agent` }, [screen])
 
   const upload = status.data?.last_upload
