@@ -15,14 +15,16 @@ from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import universe as universe_rules
 from investing_agent.market import Fundamentals, Listing
-from investing_agent.store import watchlist
+from investing_agent.store import instruments, watchlist
 
 from .conftest import FakeClock, FakeMarket, FakeVenues
 from .test_scores import STRONG, WEAK_BALANCE
+from .test_sws_export import export, row
 from .test_universe import SATURDAY, rising, run
 
 W1, W2, W3 = "US0000000W11", "US0000000W22", "NL0000000W33"
 I1, I2, I3, I4 = "US0000000I11", "US0000000I22", "US0000000I33", "US0000000I44"
+I5 = "NL0000000I55"
 MORNING = datetime(2025, 6, 7, 9, 0)
 
 
@@ -164,3 +166,45 @@ def test_a_watched_stock_that_turns_down_is_dropped_next_week(
     state = client.get("/sws/watchlist").json()
     assert [(r["name"], r["reason"]) for r in state["dropped"]] == [("Beta", "trend turned down")]
     assert state["remove"] == [{"isin": W2, "name": "Beta"}]
+
+
+def test_a_sell_names_the_listing_sws_holds_as_shown_by_its_export(
+        client: TestClient, engine: sa.Engine, market: FakeMarket, venues: FakeVenues,
+        clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Dutch company copied into SWS by hand from its NYSE listing: by its ISIN alone the
+    file would sell the German listing in euros, which leaves the NYSE holding in SWS."""
+    monkeypatch.setattr(universe_rules, "SWS_WATCHLIST", 1)
+    stock(market, venues, W1, "Alpha")
+    stock(market, venues, W3, "Gamma", WEAK_BALANCE)
+    market.listings[W3] = Listing("Gamma", True, ("GAMM.DE", "GAMM"))
+    score_week(client, clock)
+    already_watched(engine, W1, W3)
+    market.fx["USD"] = D("1.1")
+    client.post("/inputs/sws/export", params={"pulled_on": "2025-06-06"},
+                files=[("files", ("sws.csv", export(row("ALPH", "Alpha"), row("GAMM", "Gamma"))))])
+
+    lines = client.get("/sws/watchlist.csv").text.splitlines()
+
+    assert lines[1:] == [f"{W3},Gamma,Sell,07/06/2025,1,252.45,USD"]
+
+
+def test_a_stock_the_file_bought_is_sold_from_the_same_listing(
+        client: TestClient, engine: sa.Engine, market: FakeMarket, venues: FakeVenues,
+        clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(universe_rules, "SWS_WATCHLIST", 1)
+    stock(market, venues, I5, "Idea Five")
+    market.listings[I5] = Listing("Idea Five", True, ("IDEA",))  # only in the US: dollars
+    score_week(client, clock)
+    market.fx["USD"] = D("1.1")
+    assert client.get("/sws/watchlist.csv").text.splitlines()[1:] == [
+        f"{I5},Idea Five,Buy,07/06/2025,1,252.45,USD"]
+    client.post("/sws/watchlist/imported")
+
+    with engine.begin() as db:  # a German listing turns up later: euros by the ISIN rule
+        db.execute(sa.update(instruments).where(instruments.c.isin == I5)
+                   .values(tickers="IDEA.DE,IDEA"))
+    client.delete(f"/watchlist/{I5}")
+
+    lines = client.get("/sws/watchlist.csv").text.splitlines()
+
+    assert lines[1:] == [f"{I5},Idea Five,Sell,07/06/2025,1,252.45,USD"]
