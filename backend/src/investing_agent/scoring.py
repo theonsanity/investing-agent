@@ -458,6 +458,25 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         """This week's best 30, what SWS holds since the last import, and the changes due."""
         return sws_watchlist_state()
 
+    def listing_tickers(isins: list[str]) -> dict[str, tuple[str, ...]]:
+        with engine.connect() as db:
+            return {isin: tuple(t for t in (found or "").split(",") if t)
+                    for isin, found in db.execute(
+                        sa.select(instruments.c.isin, instruments.c.tickers)
+                        .where(instruments.c.isin.in_(isins)))}
+
+    def held_currency(holding: dict[str, Any], tickers: tuple[str, ...],
+                      snapshot: dict[str, tuple[date, dict[str, Any]]]) -> str:
+        """The currency of the listing SWS holds, so a sell removes that holding rather than
+        another listing of the company: the one the file bought it in, else the US listing
+        when the SWS export shows its symbol, else the usual rule."""
+        if holding.get("currency"):
+            return str(holding["currency"])
+        sws = snapshot.get(holding["isin"])
+        if sws and sws[1].get("symbol") in [t for t in tickers if "." not in t]:
+            return "USD"
+        return listing_currency(holding["isin"], tickers)
+
     @api.get("/sws/watchlist.csv")
     def sws_watchlist_csv() -> Response:
         """The changes as an SWS trade file: a 1-share sell per stock leaving, a 1-share buy per
@@ -466,23 +485,22 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         state = sws_watchlist_state()
         today = clock().date()
         names = {r["isin"]: r["name"] for r in state["target"]}
-        rows = [(h["isin"], h["name"], "Sell") for h in state["remove"]] + \
-            [(isin, names[isin], "Buy") for isin in state["add"]]
-        with engine.connect() as db:
-            tickers = {isin: tuple(t for t in (found or "").split(",") if t)
-                       for isin, found in db.execute(
-                           sa.select(instruments.c.isin, instruments.c.tickers)
-                           .where(instruments.c.isin.in_([r[0] for r in rows])))}
+        tickers = listing_tickers([h["isin"] for h in state["remove"]] + state["add"])
+        snapshot = sws_export.load(engine)
+        rows = [(h["isin"], h["name"], "Sell",
+                 held_currency(h, tickers.get(h["isin"], ()), snapshot))
+                for h in state["remove"]] + \
+            [(isin, names[isin], "Buy", listing_currency(isin, tickers.get(isin, ())))
+             for isin in state["add"]]
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(["ISIN", "Name", "Transaction type", "Date", "Shares", "Price",
                          "Currency"])
-        for isin, name, side in rows:
+        for isin, name, side, currency in rows:
             if tickers.get(isin):
                 market.remember(isin, tickers[isin])
             closes = market.daily_closes(isin, today - timedelta(days=10), today)
             price = closes[max(closes)] if closes else None
-            currency = listing_currency(isin, tickers.get(isin, ()))
             rate = market.per_eur(currency) if price is not None else None
             if rate is None:
                 currency = "EUR"
@@ -509,8 +527,10 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 db.execute(insert(watchlist).values(isin=r["isin"]).on_conflict_do_nothing())
         names = {r["name"] for r in state["target"]}
         kept = [h for h in stored["holdings"] if h["name"] in names]
-        added = [{"isin": r["isin"], "name": r["name"]} for r in state["target"]
-                 if r["isin"] in state["add"]]
+        tickers = listing_tickers(state["add"])
+        added = [{"isin": r["isin"], "name": r["name"],
+                  "currency": listing_currency(r["isin"], tickers.get(r["isin"], ()))}
+                 for r in state["target"] if r["isin"] in state["add"]]
         sws_save({"holdings": kept + added, "imported_on": clock().date().isoformat(),
                   "skipped": stored.get("skipped", [])})
         return sws_watchlist_state()
