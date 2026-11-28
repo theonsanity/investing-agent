@@ -336,20 +336,6 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 "signal": label, "signal_points": points, "signal_reasons": reasons})
         return found
 
-    @api.get("/candidates")
-    def candidates() -> list[dict[str, Any]]:
-        """Suggestions: the best stocks not yet held or watched (quality gate passed, high
-        score, trend up), one listing per company (a share and its ADR share a name)."""
-        with engine.connect() as db:
-            taken = set(db.scalars(sa.select(instruments.c.name).where(
-                instruments.c.isin.in_(sorted(set().union(*owned_or_watched(clock().date())))))))
-        found: list[dict[str, Any]] = []
-        for r in screened("pass", universe.CANDIDATE_TOTAL, trend="up"):
-            if not r["held"] and not r["watched"] and r["name"] not in taken:
-                found.append(r)
-                taken.add(r["name"])
-        return found[:universe.CANDIDATES]
-
     # --- The watchlist mirrored as the 3️⃣ Watchlist portfolio in Simply Wall St ---
     # SWS has no API. Each week the best 30 are worked out: watched stocks stay while they
     # still qualify, those that fail leave, and empty slots fill from the whole market by rank.

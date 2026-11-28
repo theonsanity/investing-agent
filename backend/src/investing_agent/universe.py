@@ -14,8 +14,6 @@ SCORE_EVERY = timedelta(days=6)
 BUDGET = 13 * 60  # seconds per batch: the jobs Lambda stops at 15 minutes
 CLASSIFY_BATCH = 100
 GIVE_UP = 100  # empty answers in a row mean an outage or rate limit (longest real gap: 27 stocks)
-CANDIDATE_TOTAL = 22  # a clear opportunity: this score or more, quality gate passed, trend up
-CANDIDATES = 5
 # The watchlist kept as the 3️⃣ Watchlist portfolio in Simply Wall St (max 30 holdings there)
 SWS_WATCHLIST = 30
 SWS_WATCH_TOTAL = 21  # qualifies: quality gate passed, this score or more, trend not down
