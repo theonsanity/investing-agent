@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Query, Response
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import roles, scalable, scores, sws_export, tax, universe
+from investing_agent import roles, scalable, scores, signals, sws_export, tax, universe
 from investing_agent.inputs import thresholds
 from investing_agent.market import Fundamentals, MarketData
 from investing_agent.market_store import StoredMarket
@@ -115,8 +115,8 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 "flags": ["strong_but_falling"] if score.gate == "pass"
                 and score.total >= scores.STRONG and direction == "down" else [],
                 "checks": score.checks,
-                **ranked(score.total, sws_export.view(isin, snapshot, company, as_of,
-                                                      stale_days)),
+                **ranked(score.total, score.gate, direction,
+                         sws_export.view(isin, snapshot, company, as_of, stale_days)),
             })
         for isin in sorted(pending):  # listed, but without numbers until the refresh is done
             result.append({
@@ -124,7 +124,8 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
                 "held": isin in held, "axes": {axis: 0 for axis in scores.AXES}, "total": 0,
                 "known": 0, "gate": "not_enough_data", "trend": None, "proposed_role": None,
                 "flags": ["loading"], "checks": [], "sws": None, "analyst_discount_pct": None,
-                "disagree": False, "rank": None, "rank_bonus": 0, "rank_source": None})
+                "disagree": False, "rank": None, "rank_bonus": 0, "rank_source": None,
+                "signal": None, "signal_points": 0, "signal_reasons": [], "discount_pct": None})
         return result
 
     def fetch_within_budget(isins: list[str]) -> set[str]:
@@ -139,15 +140,21 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
             refresh_later()
         return set(left)
 
-    def ranked(total: int, opinion: dict[str, Any]) -> dict[str, Any]:
-        """The score plus a valuation bonus: SWS's discount to fair value, else the analysts'."""
+    def ranked(total: int, gate: str, direction: str | None, opinion: dict[str, Any]
+               ) -> dict[str, Any]:
+        """The score plus a valuation bonus (SWS's discount to fair value, else the analysts'),
+        and the signal from score, valuation and trend."""
         sws = opinion["sws"]
         basis = sws["discount_pct"] if sws and sws["discount_pct"] is not None \
             else opinion["analyst_discount_pct"]
-        bonus = sws_export.rank_bonus(None if basis is None else Decimal(basis))
+        discount = None if basis is None else Decimal(basis)
+        bonus = sws_export.rank_bonus(discount)
+        label, points, reasons = signals.signal(total, gate, direction, discount)
         return {**opinion, "rank": total + bonus, "rank_bonus": bonus,
                 "rank_source": "SWS" if sws and sws["discount_pct"] is not None
-                else "analysts" if basis is not None else None}
+                else "analysts" if basis is not None else None,
+                "discount_pct": None if discount is None else f"{discount:.1f}",
+                "signal": label, "signal_points": points, "signal_reasons": reasons}
 
     @api.get("/scores")
     def get_scores(as_of: date | None = None) -> list[dict[str, Any]]:
@@ -308,12 +315,26 @@ def router(engine: sa.Engine, market: StoredMarket, source: MarketData,
         with engine.connect() as db:
             rows = db.execute(query.order_by(c.total.desc(), c.market_cap.desc().nulls_last())
                               .limit(limit)).all()
-        return [{"isin": r.isin, "name": r.name, "country": r.isin[:2], "sector": r.sector,
-                 "market_cap": None if r.market_cap is None else f"{r.market_cap:.0f}",
-                 "total": r.total, "gate": r.gate, "trend": r.trend,
-                 "axes": json.loads(r.axes) if r.axes else None,
-                 "scored_on": r.scored_on.isoformat(), "held": r.isin in held,
-                 "watched": r.isin in watching} for r in rows]
+        snapshot = sws_export.load(engine)
+        found = []
+        for r in rows:
+            sws = snapshot.get(r.isin)
+            sws_discount = sws[1].get("discount_pct") if sws else None
+            discount = Decimal(sws_discount) if sws_discount else r.analyst_discount
+            total = r.total or 0
+            label, points, reasons = signals.signal(total, r.gate, r.trend, discount)
+            bonus = sws_export.rank_bonus(discount)
+            found.append({
+                "isin": r.isin, "name": r.name, "country": r.isin[:2], "sector": r.sector,
+                "market_cap": None if r.market_cap is None else f"{r.market_cap:.0f}",
+                "total": total, "gate": r.gate, "trend": r.trend,
+                "axes": json.loads(r.axes) if r.axes else None,
+                "scored_on": r.scored_on.isoformat(), "held": r.isin in held,
+                "watched": r.isin in watching, "rank": total + bonus, "rank_bonus": bonus,
+                "rank_source": "SWS" if sws_discount else "analysts" if discount is not None
+                else None, "discount_pct": None if discount is None else f"{discount:.1f}",
+                "signal": label, "signal_points": points, "signal_reasons": reasons})
+        return found
 
     @api.get("/candidates")
     def candidates() -> list[dict[str, Any]]:

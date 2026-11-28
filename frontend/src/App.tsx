@@ -18,7 +18,7 @@ const SCREENS = {
   holdings: { label: 'Holdings', render: () => <Holdings /> },
   calendar: { label: 'Calendar', render: () => <Calendar /> },
   analyze: { label: 'Scores', render: () => <Analyze /> },
-  ideas: { label: 'Ideas', render: () => <Ideas /> },
+  ideas: { label: 'SWS Watchlist', render: () => <Ideas /> },
   check: { label: 'Check a trade', render: () => <Check /> },
   inputs: { label: 'Inputs', render: () => <Inputs /> },
 } as const

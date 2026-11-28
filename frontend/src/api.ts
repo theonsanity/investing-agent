@@ -84,19 +84,28 @@ export type ImportResult = {
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
 }
 
+export type StockSignal = 'strong_buy' | 'buy' | 'hold' | 'sell' | 'strong_sell'
+export const SIGNAL_LABELS: Record<StockSignal, string> = {
+  strong_buy: 'Strong Buy', buy: 'Buy', hold: 'Hold', sell: 'Sell', strong_sell: 'Strong Sell',
+}
+export const SIGNAL_ORDER: Record<StockSignal, number> = { strong_buy: 4, buy: 3, hold: 2, sell: 1, strong_sell: 0 }
+type SignalFields = {
+  signal: StockSignal | null; signal_points: number; signal_reasons: string[]; discount_pct: string | null
+  rank: number; rank_bonus: number; rank_source: 'SWS' | 'analysts' | null
+}
+
 export type Axes = { value: number; growth: number; past: number; health: number; dividends: number }
 export type ScoreCheck = { axis: keyof Axes; label: string; passed: boolean | null; detail: string }
 export type Scored = {
   isin: string; name: string; sector: string | null; held: boolean; axes: Axes
   total: number; known: number; gate: 'pass' | 'fail' | 'not_enough_data'
   trend: 'up' | 'down' | 'sideways' | null; flags: string[]; proposed_role?: Role | null
-  rank?: number; rank_bonus?: number; rank_source?: 'SWS' | 'analysts' | null
-} & SecondOpinion
+} & SignalFields & SecondOpinion
 export type Screened = {
   isin: string; name: string | null; country: string; sector: string | null; market_cap: string | null
   total: number; gate: Scored['gate']; trend: Scored['trend']; axes: Axes | null; scored_on: string
   held: boolean; watched: boolean
-}
+} & SignalFields
 export type Report = Scored & { checks: ScoreCheck[] }
 // One stock in this week's best 30 for 3️⃣ Watchlist in SWS
 export type SwsPick = {
