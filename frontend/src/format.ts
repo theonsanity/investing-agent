@@ -34,3 +34,5 @@ export const daysAgo = (iso: string) =>
 export const AXIS_LABELS = {
   value: 'Value', growth: 'Growth', past: 'Past performance', health: 'Health', dividends: 'Dividends',
 } as const
+
+export const TREND: Record<string, string> = { up: 'Uptrend', down: 'Downtrend', sideways: 'Sideways' }

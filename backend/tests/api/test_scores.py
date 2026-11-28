@@ -153,3 +153,11 @@ def test_a_watchlist_stock_is_scored_and_analyzed_without_holding_it(
 
     assert client.delete(f"/watchlist/{MSFT}").status_code == 200
     assert MSFT not in scores(client)
+
+
+def test_every_scored_stock_carries_a_signal(client: TestClient, market: FakeMarket) -> None:
+    hold(client, market, APPLE, STRONG)  # 70 against a target of 85: 17.6% below, 28 of 30
+    row = scores(client)[APPLE]
+    assert row["signal"] in ("buy", "strong_buy")
+    assert row["discount_pct"] == "17.6"
+    assert "score" in " ".join(row["signal_reasons"])  # type: ignore[arg-type]

@@ -1,24 +1,16 @@
 import { useEffect, useState } from 'react'
-import { api, ROLE_LABELS, type Report, type Role, type Scored } from '../api'
+import { api, type Report, type Role, type Scored } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
-import { AXIS_LABELS, pct } from '../format'
-import { opinionText, SwsCell } from './SecondOpinion'
+import { AXIS_LABELS, TREND } from '../format'
+import { ScoreCell } from './ScoreCell'
+import { ScoreBoard } from './ScoreBoard'
 import { Snowflake } from './Snowflake'
 
 const GATE: Record<Scored['gate'], string> = {
   pass: 'Passes the quality gate',
   fail: 'Fails the quality gate: kept out of buy suggestions',
   not_enough_data: 'Not enough data to judge',
-}
-export const TREND: Record<string, string> = { up: 'Uptrend', down: 'Downtrend', sideways: 'Sideways' }
-
-export function ScoreCell({ row }: { row: Pick<Scored, 'total' | 'gate'> }) {
-  return (
-    <span className={row.gate === 'fail' ? 'neg' : row.gate === 'not_enough_data' ? 'muted' : undefined}>
-      {row.gate === 'not_enough_data' ? '–' : `${row.total}/30`}
-    </span>
-  )
 }
 
 function ReportView({ isin, onWatchChange }: { isin: string; onWatchChange: () => void }) {
@@ -87,6 +79,7 @@ function ReportView({ isin, onWatchChange }: { isin: string; onWatchChange: () =
 
 export default function Analyze() {
   const scores = useLoad(api.scores)
+  const market = useLoad(api.screener)
   const review = useLoad(api.review)
   const roleOf = (r: Scored): { role: Role | null; mine: boolean } => {
     const held = review.data?.positions.find((p) => p.isins.includes(r.isin))
@@ -117,7 +110,7 @@ export default function Analyze() {
       {isin ? <section><ReportView key={isin} isin={isin} onWatchChange={scores.reload} /></section> : null}
       <section>
         <div className="section-head">
-          <h2>Your stocks and watchlist by score</h2>
+          <h2>Scores and signals</h2>
           <span className="count">quality gate: 12 of 30, and health 2 of 6</span>
         </div>
         <p className="note">
@@ -134,53 +127,18 @@ export default function Analyze() {
           data would give a watchlist stock. Click a stock for every check behind its score.
         </p>
         <p className="note legend">
-          <strong>Rank</strong> sorts the list: the score plus a valuation bonus, +2 when the price is 20% or more below
+          <strong>Signal</strong> (Strong Buy, Buy, Hold, Sell, Strong Sell) weighs three things: quality (the score, −2 to +2),
+          valuation (the discount to fair value, −2 to +2) and trend (±1). A stock that fails the quality gate is never better
+          than Hold, a falling trend caps it at Buy, and Strong Buy needs a price below fair value. It says how attractive a
+          stock looks now, not what to do: a held stock rated Sell is one to look at again, and every buy still goes through
+          Check a trade. Use the filters to compare your stocks with the market; "Best new picks" shows stocks you do not own
+          that rate Buy or better in an uptrend.
+          <strong> Rank</strong> sorts the list: the score plus a valuation bonus, +2 when the price is 20% or more below
           fair value, +1 at 10%, −2 when it is above fair value (SWS's fair value, else the analysts' target, marked est.).
           <strong> SWS</strong> is Simply Wall St's snowflake total out of 30, from your latest SWS export (Inputs); ⚠ marks
           a gap of 6 points or more to the app's score, or SWS and the analysts 25 points apart on the price. Hover for details.
         </p>
-        <State of={scores} what="scores">
-          {(rows) => (
-            <table>
-              <thead>
-                <tr>
-                  <th>Stock</th><th>Sector</th><th>Role</th><th className="num">Rank</th><th className="num">Score</th>
-                  <th className="num">Value</th><th className="num">Growth</th><th className="num">Past</th>
-                  <th className="num">Health</th><th className="num">Dividends</th><th className="num">SWS</th>
-                  <th className="num">Below fair value</th><th>Trend</th><th />
-                </tr>
-              </thead>
-              <tbody>
-                {[...rows].sort((a, b) => (b.rank ?? b.total) - (a.rank ?? a.total) || b.total - a.total).map((r) => (
-                  <tr key={r.isin}>
-                    <td><a href={`#analyze/${r.isin}`}>{r.name}</a>{r.held ? null : <span className="isin">watchlist</span>}</td>
-                    <td className="muted">{r.sector ?? '–'}</td>
-                    <td className="nowrap">{(() => {
-                      const { role, mine } = roleOf(r)
-                      return role ? <>{ROLE_LABELS[role]}{mine ? null : <span className="isin">if bought</span>}</> : <span className="muted">–</span>
-                    })()}</td>
-                    <td className="num" title={r.rank_bonus ? `Score ${r.total} ${r.rank_bonus > 0 ? '+' : '−'} ${Math.abs(r.rank_bonus)} for the discount to fair value (${r.rank_source})` : `Score ${r.total}, no valuation bonus`}>
-                      <strong>{r.rank ?? '–'}</strong>{r.rank_bonus ? <span className={r.rank_bonus > 0 ? 'pos' : 'neg'}> {r.rank_bonus > 0 ? '+' : '−'}{Math.abs(r.rank_bonus)}</span> : null}
-                    </td>
-                    <td className="num"><ScoreCell row={r} /></td>
-                    {(['value', 'growth', 'past', 'health', 'dividends'] as const).map((a) => (
-                      <td key={a} className={`num ${a === 'health' && r.axes.health < 2 && r.gate !== 'not_enough_data' ? 'neg' : ''}`}>{r.axes[a]}</td>
-                    ))}
-                    <td className="num"><SwsCell row={r} appTotal={r.total} /></td>
-                    <td className="num nowrap" title={opinionText(r)}>
-                      {r.sws?.discount_pct != null ? <span className={Number(r.sws.discount_pct) < 0 ? 'neg' : undefined}>{pct(r.sws.discount_pct)}</span>
-                        : r.analyst_discount_pct != null ? <span className="muted">{pct(r.analyst_discount_pct)} <span className="isin">est.</span></span> : <span className="muted">–</span>}
-                      {r.disagree ? ' ⚠' : ''}
-                    </td>
-                    <td className={r.trend === 'down' ? 'neg' : r.trend === 'up' ? 'pos' : 'muted'}>{r.trend ? TREND[r.trend] : '–'}</td>
-                    <td>{r.flags.includes('strong_but_falling') ? <span className="tag">Buy when it turns</span>
-                      : r.flags.includes('loading') ? <span className="tag" title="Newly watched: its prices and company data are being fetched in the background. Reload in a minute or two.">Data loading</span> : null}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </State>
+        <ScoreBoard scores={scores} market={market} roleOf={roleOf} onWatch={scores.reload} />
       </section>
     </>
   )
