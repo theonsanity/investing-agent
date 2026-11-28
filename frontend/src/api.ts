@@ -190,7 +190,6 @@ export const api = {
   watch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'PUT' }),
   unwatch: (isin: string) => request<{ isin: string }>(`/watchlist/${encodeURIComponent(isin)}`, { method: 'DELETE' }),
   screener: () => request<Screened[]>('/screener?limit=1000'),
-  candidates: () => request<Screened[]>('/candidates'),
   swsWatchlist: () => request<SwsWatchlist>('/sws/watchlist'),
   swsImported: () => request<SwsWatchlist>('/sws/watchlist/imported', { method: 'POST' }),
   swsDownload: async () => {

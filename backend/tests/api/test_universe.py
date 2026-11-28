@@ -115,40 +115,6 @@ def test_holdings_and_watchlist_are_marked_and_filters_apply(
     assert client.get("/screener", params={"min_total": 29}).json() == []
 
 
-def test_the_best_unowned_stocks_are_suggested(
-        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
-    universe(market, venues)
-    clock.now = SATURDAY
-    run(client, "universe-list")
-    run(client, "universe")
-    clock.now = datetime(2025, 6, 7, 9, 0)
-
-    candidates = client.get("/candidates").json()
-    assert [(c["name"], c["total"]) for c in candidates] == [("ASML Holding", 28)]
-
-    client.put(f"/watchlist/{ASML}")
-    assert client.get("/candidates").json() == []
-
-
-def test_a_company_listed_twice_takes_one_candidate_slot(
-        client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
-    universe(market, venues)
-    venues.isins = {ASML, SMALL, FUND, ADOBE, ASML_ADR}
-    market.listings[ASML_ADR] = Listing("ASML Holding", True, ("ASMLY",))
-    market.caps[ASML_ADR] = D("240e9")
-    market.companies[ASML_ADR] = replace(STRONG, name="ASML Holding")
-    market.set_closes(ASML_ADR, rising())
-    clock.now = SATURDAY
-    run(client, "universe-list")
-    run(client, "universe")
-    clock.now = datetime(2025, 6, 7, 9, 0)
-
-    assert [c["isin"] for c in client.get("/candidates").json()] == [ASML]
-
-    client.put(f"/watchlist/{ASML}")  # following one listing covers the company
-    assert client.get("/candidates").json() == []
-
-
 def test_a_data_outage_stops_the_batch_and_leaves_the_work_for_the_next(
         client: TestClient, market: FakeMarket, venues: FakeVenues, clock: FakeClock) -> None:
     """Yahoo rate-limits after thousands of requests: every lookup comes back empty. A long run
