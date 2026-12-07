@@ -158,6 +158,23 @@ export type CalendarEvent = {
 }
 export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
 
+export type Heat = 'heating up' | 'building' | 'steady' | 'cooling' | 'collecting'
+export type StorylineStatus = 'active' | 'proposed' | 'stopped'
+export type Direction = 'up' | 'down'
+export interface Storyline {
+  id: string; name: string; about: string; query: string
+  status: StorylineStatus; origin: 'seed' | 'claude' | 'you'; created: string
+  heat: Heat | null; recent: string | null; normal: string | null; summary: string | null
+  series: { day: string; count: number }[]
+  headlines: { title: string; publisher: string; published: string }[]
+  sides: { target: string; direction: Direction; value: string; move_pct: string | null }[]
+  up_eur: string; down_eur: string
+}
+export interface Storylines { today: string; rows: Storyline[]; targets: string[] }
+export interface StorylineChange {
+  name?: string; about?: string; query?: string; impacts?: Record<string, Direction>; status?: StorylineStatus
+}
+
 export class ApiError extends Error {}
 export class SignedOut extends ApiError {}
 
@@ -218,6 +235,9 @@ export const api = {
   },
   review: () => request<Review>('/review'),
   calendar: () => request<Calendar>('/calendar'),
+  storylines: () => request<Storylines>('/storylines'),
+  setStoryline: (id: string, change: StorylineChange) =>
+    request<{ id: string }>(`/storylines/${encodeURIComponent(id)}`, json('PUT', change)),
   opportunities: () => request<Opportunities>('/opportunities'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),

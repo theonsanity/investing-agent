@@ -104,6 +104,28 @@ theme_shocks = sa.Table(
     sa.Column("data", sa.Text, nullable=False),  # JSON: move, normal, movers, headlines, reason
 )
 
+storylines = sa.Table(
+    "storylines", metadata,  # topics that build up over days; seeded, then edited or proposed
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("about", sa.Text, nullable=False),
+    sa.Column("query", sa.Text, nullable=False),  # Google News search
+    sa.Column("impacts", sa.Text, nullable=False),  # JSON: {theme or sub-theme: up|down}
+    sa.Column("status", sa.Text, nullable=False),  # active, proposed (by Claude), stopped
+    sa.Column("origin", sa.Text, nullable=False),  # seed, claude, you
+    sa.Column("created", sa.Date, nullable=False),
+)
+
+storyline_days = sa.Table(
+    "storyline_days", metadata,  # one storyline's headline count on one complete day
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("day", sa.Date, primary_key=True),
+    sa.Column("count", sa.Integer, nullable=False),
+    sa.Column("headlines", sa.Text, nullable=False),  # JSON: the newest few
+    sa.Column("heat", sa.Text, nullable=True),  # as worked out in the evening after the day
+    sa.Column("summary", sa.Text, nullable=True),  # Claude's line, when it was hot
+)
+
 # Columns added after a table was first created: create_all only creates missing tables.
 _ADDED_COLUMNS = ("ALTER TABLE instruments ADD COLUMN IF NOT EXISTS analyst_discount NUMERIC",)
 

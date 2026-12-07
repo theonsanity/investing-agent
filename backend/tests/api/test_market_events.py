@@ -145,7 +145,8 @@ def test_the_19_00_briefing_lists_tomorrows_market_events_and_your_reports(
     portfolio.post("/jobs/refresh-macro")
 
     clock.now = datetime(2026, 10, 13, 19, 0)
-    assert portfolio.post("/jobs/briefing").json() == {"reminded": ["NVDA"], "market": ["cpi"], "shocks": []}
+    assert portfolio.post("/jobs/briefing").json() == {"reminded": ["NVDA"], "market": ["cpi"], "shocks": [],
+                                                  "storylines": []}
 
     sent = outbox.sent[0]
     assert (sent.subject, sent.screen) == ("Tomorrow: US inflation (CPI), earnings NVDA",
@@ -163,5 +164,6 @@ def test_the_19_00_briefing_lists_tomorrows_market_events_and_your_reports(
 def test_no_email_when_nothing_happens_tomorrow(
         portfolio: TestClient, clock: FakeClock, outbox: Outbox) -> None:  # noqa: F811
     clock.now = datetime(2026, 10, 13, 19, 0)
-    assert portfolio.post("/jobs/briefing").json() == {"reminded": [], "market": [], "shocks": []}
+    assert portfolio.post("/jobs/briefing").json() == {"reminded": [], "market": [], "shocks": [],
+                                                  "storylines": []}
     assert outbox.sent == []

@@ -85,7 +85,7 @@ def test_the_briefing_starts_with_todays_big_moves(
         jump: TestClient, outbox: Outbox) -> None:
     jump.post("/jobs/shocks")
     assert jump.post("/jobs/briefing").json() == {"reminded": [], "market": [],
-                                                  "shocks": ["ai_infra"]}
+                                                  "shocks": ["ai_infra"], "storylines": []}
 
     sent = outbox.sent[0]
     assert sent.subject == "Big moves today: ai_infra +6.9%"

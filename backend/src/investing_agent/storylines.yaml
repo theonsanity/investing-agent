@@ -1,0 +1,51 @@
+# First storylines: topics that build up over days or weeks. Loaded once (by id); after that
+# the Storylines screen is the source of truth, and Claude can propose new ones.
+#
+# `query` is a Google News search; the app counts its headlines per day, so keep it narrow.
+# `impacts` maps a theme or a sub-theme of your theme map to the direction it would likely
+# move IF THE STORY GETS STRONGER. It is your view, not a forecast: edit it on the screen.
+storylines:
+  datacenter_moratorium:
+    name: Data-centre moratoriums
+    about: States and countries that pause or limit new data centres (power, water, local votes).
+    query: '"data center moratorium" OR "data centre moratorium"'
+    impacts: { ai_infra: down, power: down, dc_build: down }
+  ai_capex:
+    name: Hyperscaler AI capex
+    about: Microsoft, Alphabet, Amazon, Meta and Oracle raise or cut their data-centre spending.
+    query: '"hyperscaler" capex'
+    impacts: { ai_infra: up, power: up, hyperscaler: down }
+  ai_lab_growth:
+    name: AI lab revenue growth
+    about: Revenue growth of OpenAI, Anthropic and the other labs, which pay for the compute.
+    query: '(OpenAI OR Anthropic) "annualized revenue"'
+    impacts: { ai_infra: up, gpu_cloud: up, ai_software: up }
+  neocloud_debt:
+    name: Neocloud debt stress
+    about: Borrowing costs and debt of GPU clouds such as CoreWeave and Nebius.
+    query: (CoreWeave OR Nebius OR neocloud) debt
+    impacts: { gpu_cloud: down, ai_infra: down }
+  fed_inflation:
+    name: Fed and inflation
+    about: Inflation surprises and the chance of higher US rates.
+    query: '"rate hike" Fed inflation'
+    impacts: { software: down, quantum: down, crypto: down, ai_infra: down }
+  quantum_crypto:
+    name: Quantum vs encryption
+    about: Quantum computers that could break the encryption of Bitcoin and other systems.
+    query: quantum computing bitcoin encryption
+    impacts: { quantum: up, crypto: down }
+  china_export:
+    name: China chip export controls
+    about: US limits on chip and equipment sales to China, and China's answers.
+    query: '"export controls" chips China'
+    impacts: { ai_infra: down, china_tech: down, equipment: down }
+  oil_hormuz:
+    name: Oil and Hormuz
+    about: Oil supply risks in the Gulf and the Strait of Hormuz.
+    query: Hormuz tanker
+    impacts: { consumer: down, mobility: down, defense: up }
+
+# Heat, from the daily headline counts: the last `recent_days` against the `baseline_days`
+# before them. Google News gives at most 100 headlines per search and day.
+heat: { recent_days: 3, baseline_days: 14, heating_factor: 2, heating_min: 5, building_factor: 1.4, building_min: 3 }

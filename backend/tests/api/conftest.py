@@ -5,8 +5,9 @@ Real Postgres (embedded via pgserver, no Docker needed); external services faked
 
 import tempfile
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pgserver
 import pytest
@@ -130,6 +131,45 @@ class FakeExplainer:
         return f"Headlines say {theme} moved on news."
 
 
+class FakeNews:
+    """Google News per search and day: `daily` headlines a day unless `counts` says
+    otherwise; a search in `failing` raises."""
+
+    def __init__(self) -> None:
+        self.daily = 2
+        self.counts: dict[str, dict[date, int]] = {}
+        self.failing: set[str] = set()
+        self.asked: list[tuple[str, date]] = []
+
+    def day(self, query: str, day: date) -> list[NewsItem]:
+        self.asked.append((query, day))
+        if query in self.failing:
+            raise RuntimeError("Google News unavailable")
+        n = self.counts.get(query, {}).get(day, self.daily)
+        return [NewsItem(datetime.combine(day, datetime.min.time()).replace(hour=12) -
+                         timedelta(minutes=i), f"{query} story {i}", "Reuters", "")
+                for i in range(n)]
+
+
+class FakeReader:
+    """Claude's reading of the storylines: records what it got, answers `answer`."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.proposals: list[dict[str, Any]] = []
+        self.fail = False
+
+    def read(self, targets: Sequence[str], hot: Sequence[Any], held: Sequence[Any],
+             known: Sequence[str]) -> dict[str, Any]:
+        if self.fail:
+            raise RuntimeError("Bedrock unavailable")
+        self.calls.append({"targets": list(targets), "hot": list(hot), "held": list(held),
+                           "known": list(known)})
+        return {"summaries": [{"id": s["id"], "summary": f"More news on {s['name']}."}
+                              for s in hot],
+                "proposals": self.proposals}
+
+
 class FakeVenues:
     """The ISINs tradable on Scalable's venues, set by each test."""
 
@@ -189,6 +229,16 @@ def explainer() -> FakeExplainer:
 
 
 @pytest.fixture
+def news() -> FakeNews:
+    return FakeNews()
+
+
+@pytest.fixture
+def reader() -> FakeReader:
+    return FakeReader()
+
+
+@pytest.fixture
 def blobs() -> MemoryBlobs:
     return MemoryBlobs()
 
@@ -196,11 +246,12 @@ def blobs() -> MemoryBlobs:
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
            blobs: MemoryBlobs, venues: FakeVenues, event_dates: FakeEventDates,
-           explainer: FakeExplainer) -> TestClient:
+           explainer: FakeExplainer, news: FakeNews, reader: FakeReader) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
     return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues,
-                                 event_dates=event_dates, explainer=explainer))
+                                 event_dates=event_dates, explainer=explainer,
+                                 news=news, reader=reader))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import (benchmark, events, inputs, live, macro, opportunities, pretrade,
-                             scalable, scoring, shocks, sws_export, tax, universe)
+                             scalable, scoring, shocks, storylines, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -48,6 +48,15 @@ class TradeRequest(BaseModel):
         if self.side == "sell" and self.shares is None:
             raise ValueError("a sell needs a number of shares")
         return self
+
+
+class StorylineChange(BaseModel):
+    """A new storyline, or changes to one; fields left out stay as they are."""
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    about: str | None = Field(default=None, max_length=300)
+    query: str | None = Field(default=None, min_length=2, max_length=80)
+    impacts: dict[str, Literal["up", "down"]] | None = None
+    status: Literal["active", "proposed", "stopped"] | None = None
 
 
 class RoleChoice(BaseModel):
@@ -91,13 +100,17 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                blobs: live.Blobs | None = None,
                venues: universe.Venues | None = None,
                event_dates: macro.Source | None = None,
-               explainer: shocks.Explainer | None = None) -> FastAPI:
+               explainer: shocks.Explainer | None = None,
+               news: storylines.NewsSearch | None = None,
+               reader: storylines.Reader | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to refresh prices and the snapshot in the
     background. `blobs` keeps the live check's snapshot, alert state and latest quotes.
     `venues` lists what is tradable on Scalable, for the screener's universe.
     `event_dates` gives central-bank and US data release dates for the calendar.
-    `explainer` (Claude) writes one line on the likely reason for a theme shock."""
+    `explainer` (Claude) writes one line on the likely reason for a theme shock.
+    `news` counts each storyline's headlines per day; `reader` (Claude) summarizes the
+    storylines that heat up and proposes new ones."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
     store = blobs if blobs is not None else live.MemoryBlobs()
@@ -141,7 +154,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     def snapshot_quietly() -> None:
         try:
             snapshot()
-        except Exception:  # noqa: BLE001 - an input was saved; the evening run retries
+        except Exception:
             log.exception("Snapshot after an input change failed")
 
     scores_api, score_jobs, scored = scoring.router(engine, market, source, load_rows, clock, venues,
@@ -484,10 +497,39 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         others = [r for r in found if r["kind"] in ("central_bank", "us_data", "bellwether")
                   and r["date"] == tomorrow]
         moved = shocks.stored(engine, today, today)
-        if (email := events.briefing(mine, others, FOOTER, moved)) is not None:
+        stories = storylines.for_briefing(engine, book, market, today)
+        if (email := events.briefing(mine, others, FOOTER, moved, stories)) is not None:
             mailer.send(email)
         return {"reminded": [r["key"] for r in mine], "market": [r["key"] for r in others],
-                "shocks": [r["key"] for r in moved]}
+                "shocks": [r["key"] for r in moved], "storylines": [r["id"] for r in stories]}
+
+    @app.post("/jobs/storylines")
+    def storylines_job() -> dict[str, Any]:
+        """Every evening before the briefing: yesterday's headline count per storyline,
+        each storyline's heat, and Claude's summaries and proposals."""
+        if news is None:
+            return {"skipped": "no news source configured"}
+        book, _ = current_book()
+        return storylines.run(engine, book, market, news, reader, clock())
+
+    @app.get("/storylines")
+    def get_storylines() -> dict[str, Any]:
+        """Every storyline with its heat, daily headline counts, latest headlines and your
+        euros on each side of its map."""
+        book, _ = current_book()
+        today = clock().date()
+        storylines.seed(engine, today)
+        return {"today": today.isoformat(),
+                "rows": storylines.overview(engine, book, market, today),
+                "targets": storylines.target_names(book)}
+
+    @app.put("/storylines/{key}")
+    def put_storyline(key: str, change: StorylineChange) -> dict[str, Any]:
+        """Create a storyline, or keep, stop, rename or re-map one."""
+        if not storylines.save(engine, key, change.model_dump(exclude_none=True),
+                               clock().date()):
+            raise HTTPException(422, "A new storyline needs a name and a search.")
+        return {"id": key}
 
     @app.post("/jobs/shocks")
     def shocks_job() -> dict[str, Any]:
@@ -544,6 +586,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
             "evening-check": evening_check, "refresh-calendar": refresh_calendar,
             "briefing": briefing, "refresh-macro": refresh_macro, "shocks": shocks_job,
+            "storylines": storylines_job,
             "opportunities": opportunities_job, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):

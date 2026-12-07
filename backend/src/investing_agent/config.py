@@ -25,6 +25,7 @@ from investing_agent.macro import LiveSource
 from investing_agent.mail import EmailSender, LogSender, SesSender
 from investing_agent.sec import Edgar
 from investing_agent.shocks import BedrockExplainer
+from investing_agent.storylines import BedrockReader
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -75,6 +76,13 @@ def explainer_from_env() -> BedrockExplainer | None:
     model = os.environ.get("BEDROCK_MODEL")
     region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-central-1"
     return BedrockExplainer(model, region) if model else None
+
+
+def reader_from_env() -> BedrockReader | None:
+    """Claude for the storylines: the same Bedrock model as for the shocks."""
+    model = os.environ.get("BEDROCK_MODEL")
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-central-1"
+    return BedrockReader(model, region) if model else None
 
 
 def berlin_now() -> datetime:
