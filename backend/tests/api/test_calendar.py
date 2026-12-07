@@ -57,7 +57,7 @@ def test_the_calendar_shows_reports_and_dividends_with_what_is_at_stake(
     portfolio.post("/jobs/refresh-market")
     portfolio.post("/jobs/refresh-calendar")
 
-    found = portfolio.get("/calendar").json()["events"]
+    found = portfolio.get("/calendar?days=90").json()["events"]
 
     assert [(e["date"], e["kind"], e["key"]) for e in found] == [
         ("2026-10-01", "earnings", "MU"),
@@ -74,6 +74,9 @@ def test_the_calendar_shows_reports_and_dividends_with_what_is_at_stake(
     assert (nvda["held"], nvda["weight_pct"]) == (True, "9.00")
     assert (apple["held"], apple["swing_eur"]) == (False, None)
     assert found[1]["amount"] == "0.12" and found[1]["currency"] == "USD"
+    # What you get for the shares you hold now, before tax.
+    shares = Decimal(found[1]["shares"])
+    assert shares > 0 and Decimal(found[1]["total"]) == round(Decimal("0.12") * shares, 2)
 
 
 def test_each_report_shows_the_last_three_results_and_how_often_the_estimate_was_met(
@@ -81,11 +84,13 @@ def test_each_report_shows_the_last_three_results_and_how_often_the_estimate_was
     nvidia_reports(market)
     portfolio.post("/jobs/refresh-market")
 
-    nvda = next(e for e in portfolio.get("/calendar").json()["events"] if e["key"] == "NVDA")
+    nvda = next(e for e in portfolio.get("/calendar?days=90").json()["events"] if e["key"] == "NVDA")
 
     assert nvda["track"] == {"beats": 2, "of": 2, "last": [
         {"date": "2026-08-27", "result": "beat", "surprise_pct": "20.00", "move_pct": "10.00"},
-        {"date": "2026-05-28", "result": "beat", "surprise_pct": "10.00", "move_pct": "-5.00"}]}
+        {"date": "2026-05-28", "result": "beat", "surprise_pct": "10.00", "move_pct": "-5.00"}],
+        # The stock's average move when it met or beat (+10% and −5%), and when it missed.
+        "if_beat": {"move_pct": "2.50", "of": 2}, "if_miss": None}
 
 
 def test_the_evening_before_a_report_you_get_an_email(
@@ -120,8 +125,10 @@ def test_a_past_report_shows_what_the_stock_did_since_and_what_it_did_to_you(
     market.events[MICRON] = [report("2026-10-01T12:00:00", "1.0", "1.2")]
     portfolio.post("/jobs/refresh-market")
 
-    mu = next(e for e in portfolio.get("/calendar").json()["events"] if e["key"] == "MU")
+    mu = next(e for e in portfolio.get("/calendar?days=90").json()["events"] if e["key"] == "MU")
 
     assert (mu["result"], mu["move_pct"], mu["since_pct"]) == ("beat", "4.00", "10.00")
     value = Decimal(mu["value"])
     assert Decimal(mu["since_eur"]) == round(value - value / Decimal("1.1"), 2)
+    # On the report day: +4% of what the position was worth before it.
+    assert Decimal(mu["day_eur"]) == round(value / Decimal("1.1") * Decimal("0.04"), 2)

@@ -97,6 +97,13 @@ macro_events = sa.Table(
     sa.Column("day", sa.Date, primary_key=True),
 )
 
+macro_readings = sa.Table(
+    "macro_readings", metadata,  # what each market event was about: rates and data values
+    sa.Column("kind", sa.Text, primary_key=True),  # fomc, ecb, cpi, jobs, pce, gdp
+    sa.Column("day", sa.Date, primary_key=True),  # the event day
+    sa.Column("data", sa.Text, nullable=False),  # JSON: {"before": reading, "after": reading}
+)
+
 theme_shocks = sa.Table(
     "theme_shocks", metadata,  # days a theme moved far more than normal, with headlines
     sa.Column("day", sa.Date, primary_key=True),

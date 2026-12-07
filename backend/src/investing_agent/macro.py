@@ -10,6 +10,7 @@ FRED API (St. Louis Fed) for the release dates of US data. FRED needs a free API
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -28,9 +29,16 @@ import yaml
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent.book import Book
-from investing_agent.events import PAST_DAYS, session
+from investing_agent.events import (
+    PAST_DAYS,
+    outcome,
+    report_move,
+    session,
+    surprise,
+    track,
+)
 from investing_agent.market import EarningsEvent, MarketData
-from investing_agent.store import macro_events
+from investing_agent.store import macro_events, macro_readings
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +52,11 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; personal-portfolio-calendar)"
 FED_CALENDAR = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 ECB_CALENDAR = "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html"
 FRED_DATES = "https://api.stlouisfed.org/fred/release/dates"
+FRED_SERIES = "https://api.stlouisfed.org/fred/series/observations"
+ECB_RATES = ("https://www.ecb.europa.eu/stats/policy_and_exchange_rates/key_ecb_interest_rates/"
+             "html/index.en.html")
+FED_TARGET = ("DFEDTARL", "DFEDTARU")  # the lower and upper end of the Fed's target range
+ECB_EFFECT_DAYS = 14  # an ECB decision takes effect the next week; the page lists it at once
 PLACEHOLDER = "REPLACE_ME"  # the value the key parameter holds until the real key is pasted
 
 
@@ -72,6 +85,24 @@ KINDS: dict[str, Kind] = {
                  "Payrolls, unemployment and wages: the labour side of the Fed's mandate.",
                  "us_data", 50),
     "gdp": Kind("US GDP", NEW_YORK, time(8, 30), "Growth of the US economy.", "us_data", 53),
+}
+
+
+@dataclass(frozen=True)
+class Series:
+    """A FRED series that a US data release publishes, and how the app shows its value."""
+    id: str
+    units: str  # FRED transformation: lin (level), pc1 (% change on a year ago), chg (change)
+    label: str
+    unit: str
+
+
+SERIES: dict[str, tuple[Series, ...]] = {
+    "cpi": (Series("CPIAUCSL", "pc1", "Inflation", "% y/y"),),
+    "pce": (Series("PCEPI", "pc1", "PCE inflation", "% y/y"),),
+    "jobs": (Series("PAYEMS", "chg", "New jobs", "k"),
+             Series("UNRATE", "lin", "Unemployment", "%")),
+    "gdp": (Series("A191RL1Q225SBEA", "lin", "Growth", "% a year, annualised"),),
 }
 
 
@@ -142,6 +173,30 @@ def ecb_decisions(html: str) -> list[date]:
     return sorted(found)
 
 
+def ecb_rates(html: str) -> list[tuple[date, Decimal]]:
+    """The deposit facility rate from the ECB's key-rates table, by the day it takes effect.
+    An announced change is listed at once, with its future date."""
+    found: list[tuple[date, Decimal]] = []
+    for row in re.split(r"<tr", html):
+        cells = [re.sub(r"<[^>]+>", "", c).strip()
+                 for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)]
+        if len(cells) < 3 or not re.fullmatch(r"\d{4}", cells[0]):
+            continue
+        day = re.fullmatch(r"(\d{1,2})\s+([A-Za-z]{3})\.?", cells[1])
+        rate = re.fullmatch(r"-?\d+(\.\d+)?", cells[2])
+        if day is None or rate is None or day.group(2).lower() not in MONTHS:
+            continue
+        found.append((date(int(cells[0]), MONTHS[day.group(2).lower()], int(day.group(1))),
+                       Decimal(cells[2])))
+    return sorted(found)
+
+
+def rate_on(rates: list[tuple[date, Decimal]], day: date) -> Decimal | None:
+    """The rate in effect on that day."""
+    known = [r for d, r in rates if d <= day]
+    return known[-1] if known else None
+
+
 class MissingKey(Exception):
     """The FRED API key is not set (yet)."""
 
@@ -151,6 +206,12 @@ class Source(Protocol):
         """Past and announced days of one kind of event from `since`; raises on failure."""
         ...
 
+    def reading(self, kind: str, as_of: date) -> dict[str, Any] | None:
+        """What was known on `as_of`: the central bank's rate, or the latest value of the
+        data the release publishes (and the value before it). None when nothing is known;
+        raises on failure."""
+        ...
+
 
 class LiveSource:
     """The Fed and ECB pages and the FRED API. `fred_key` is read when first needed."""
@@ -158,6 +219,7 @@ class LiveSource:
     def __init__(self, fred_key: Callable[[], str | None]) -> None:
         self._fred_key = fred_key
         self._key: str | None = None
+        self._ecb: list[tuple[date, Decimal]] | None = None
 
     def _get(self, url: str, **params: Any) -> requests.Response:
         response = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
@@ -181,6 +243,47 @@ class LiveSource:
                           include_release_dates_with_no_data="true", limit=10000).json()
         return sorted({date.fromisoformat(r["date"]) for r in found["release_dates"]})
 
+    def _key_or_raise(self) -> str:
+        if self._key is None:
+            self._key = self._fred_key()
+        if not self._key or self._key == PLACEHOLDER:
+            raise MissingKey("the FRED API key is not set")
+        return self._key
+
+    def _observations(self, series: str, units: str, as_of: date,
+                      days: int) -> list[tuple[date, Decimal]]:
+        """The values of a FRED series as they were known on `as_of` (no later revisions)."""
+        found = self._get(FRED_SERIES, series_id=series, units=units, file_type="json",
+                          api_key=self._key_or_raise(),
+                          observation_start=(as_of - timedelta(days=days)).isoformat(),
+                          realtime_start=as_of.isoformat(), realtime_end=as_of.isoformat()).json()
+        return [(date.fromisoformat(o["date"]), Decimal(o["value"]))
+                for o in found["observations"] if o["value"] not in (".", "")]
+
+    def reading(self, kind: str, as_of: date) -> dict[str, Any] | None:
+        if kind == "ecb":
+            if self._ecb is None:
+                self._ecb = ecb_rates(self._get(ECB_RATES).text)
+            rate = rate_on(self._ecb, as_of)
+            return None if rate is None else {"rate": str(rate), "label": "Deposit rate"}
+        if kind == "fomc":
+            ends = [self._observations(s, "lin", as_of, 20) for s in FED_TARGET]
+            if not all(ends):
+                return None
+            low, high = ends[0][-1][1], ends[1][-1][1]
+            return {"rate": str(high), "low": str(low), "label": "Fed funds target"}
+        items = []
+        period: date | None = None
+        for series in SERIES[kind]:
+            values = self._observations(series.id, series.units, as_of, 450)
+            if not values:
+                continue
+            period = period or values[-1][0]
+            items.append({"label": series.label, "unit": series.unit,
+                          "value": _str(values[-1][1]),
+                          "previous": _str(values[-2][1]) if len(values) > 1 else None})
+        return {"period": period.isoformat(), "items": items} if period and items else None
+
 
 def refresh(engine: sa.Engine, source: Source, today: date) -> dict[str, Any]:
     """Store each kind's dates. Announced dates are replaced (a release can move); past
@@ -203,7 +306,68 @@ def refresh(engine: sa.Engine, source: Source, today: date) -> dict[str, Any]:
                 db.execute(insert(macro_events).values([{"kind": kind, "day": d} for d in found])
                            .on_conflict_do_nothing())
         stored[kind] = sum(1 for d in found if d >= today)
-    return {"announced": stored, "failed": failed}
+    return {"announced": stored, "failed": failed,
+            "readings": refresh_readings(engine, source, today, failed)}
+
+
+AHEAD_DAYS = 45  # upcoming events that get the latest reading
+
+
+def after_day(kind: str, day: date) -> date:
+    """The day whose reading shows the event's result: the release day itself for data, the
+    next day for the Fed's target, and the day the ECB's decision takes effect."""
+    return day + timedelta(days=ECB_EFFECT_DAYS if kind == "ecb" else 1 if kind == "fomc" else 0)
+
+
+def refresh_readings(engine: sa.Engine, source: Source, today: date,
+                     failed: Mapping[str, str]) -> dict[str, Any]:
+    """Store what each event in the calendar's window is about. Upcoming: the rate or the
+    latest value now. Past: the reading before and after the event, kept once complete."""
+    known = stored(engine)
+    with engine.connect() as db:
+        done = {(k, d) for k, d, data in db.execute(sa.select(
+            macro_readings.c.kind, macro_readings.c.day, macro_readings.c.data))
+            # Kept once complete, and two days after the event, when every source has it.
+            if json.loads(data).get("after") is not None and d < today - timedelta(days=1)}
+    counted: dict[str, int] = {}
+    for kind in KINDS:
+        if kind in failed:
+            continue
+        days = [d for d in known.get(kind, [])
+                if today - timedelta(days=PAST_DAYS + 1) <= d <= today + timedelta(days=AHEAD_DAYS)
+                and (kind, d) not in done]
+        if not days:
+            continue
+        try:
+            now = source.reading(kind, today)
+            found: dict[date, dict[str, Any]] = {}
+            for d in days:
+                if d > today:
+                    found[d] = {"before": now, "after": None}
+                    continue
+                later = after_day(kind, d)
+                after = (source.reading(kind, later)
+                         if later <= today or kind == "ecb" else None)
+                found[d] = {"before": source.reading(kind, d - timedelta(days=1)),
+                            "after": after}
+        except Exception as error:  # noqa: BLE001 - one source must not stop the others
+            log.warning("Readings for %s failed: %s", kind, error)
+            counted[kind] = -1
+            continue
+        with engine.begin() as db:
+            for d, data in found.items():
+                db.execute(insert(macro_readings).values(kind=kind, day=d, data=json.dumps(data))
+                           .on_conflict_do_update(index_elements=["kind", "day"],
+                                                  set_={"data": json.dumps(data)}))
+        counted[kind] = len(found)
+    return counted
+
+
+def stored_readings(engine: sa.Engine, start: date, end: date) -> dict[tuple[str, date], Any]:
+    with engine.connect() as db:
+        return {(k, d): json.loads(data) for k, d, data in db.execute(
+            sa.select(macro_readings.c.kind, macro_readings.c.day, macro_readings.c.data)
+            .where(macro_readings.c.day >= start, macro_readings.c.day <= end))}
 
 
 def stored(engine: sa.Engine) -> dict[str, list[date]]:
@@ -319,6 +483,25 @@ def impact(moves: Moves, found: list[Basket], earlier: Iterable[date], count: in
     return head + rest
 
 
+LAST_SHOWN = 3  # past events of the same kind listed with the portfolio's move
+
+
+def last_moves(moves: Moves, found: list[Basket], earlier: Iterable[date]
+               ) -> list[dict[str, Any]]:
+    """The portfolio's move on the last few days like this one, newest first, in % and €."""
+    portfolio = next((b for b in found if b.name == PORTFOLIO), None)
+    if portfolio is None:
+        return []
+    result: list[dict[str, Any]] = []
+    for d in sorted(set(earlier), reverse=True):
+        if len(result) == LAST_SHOWN:
+            break
+        if (m := moves.basket(portfolio, d)) is not None:
+            result.append({"date": d.isoformat(), "move_pct": _str(m),
+                           "eur": _str(portfolio.value * m / 100)})
+    return result
+
+
 def reaction_day(event: EarningsEvent) -> date:
     """The first session that can react to a report: the next weekday after one after the
     US close, otherwise the report day."""
@@ -331,7 +514,8 @@ def reaction_day(event: EarningsEvent) -> date:
 
 
 def rows(market: MarketData, book: Book, dates: Mapping[str, list[date]], today: date,
-         days: int) -> list[dict[str, Any]]:
+         days: int, readings: Mapping[tuple[str, date], Any] | None = None
+         ) -> list[dict[str, Any]]:
     """Every central-bank decision, US data release and bellwether report from PAST_DAYS
     ago to `days` ahead, each with the moves of your portfolio and themes."""
     settings = config()
@@ -345,14 +529,18 @@ def rows(market: MarketData, book: Book, dates: Mapping[str, list[date]], today:
         for day in known:
             if not start <= day <= end:
                 continue
+            earlier = [d for d in known if d < day]
             result.append({**common, "date": day.isoformat(), "kind": kind.group, "key": key,
                            "name": kind.label, "berlin_time": berlin_time(kind, day),
                            "about": kind.about,
-                           "themes": impact(moves, found, (d for d in known if d < day),
+                           "reading": (readings or {}).get((key, day)),
+                           "last": last_moves(moves, found, earlier),
+                           "themes": impact(moves, found, earlier,
                                             settings.history_events,
                                             actual=day if day < today else None)})
     for bw in settings.bellwethers:
         reports = market.earnings_events(bw.isin)
+        closes = market.daily_closes(bw.isin, today - timedelta(days=4 * 365), today)
         for event in reports:
             day = event.when.replace(tzinfo=UTC).astimezone(NEW_YORK).date()
             if not start <= day <= end:
@@ -364,6 +552,13 @@ def rows(market: MarketData, book: Book, dates: Mapping[str, list[date]], today:
                            "berlin_time": event.when.replace(tzinfo=UTC).astimezone(BERLIN)
                            .strftime("%H:%M") if timed else None,
                            "eps_estimate": _str(event.eps_estimate), "about": bw.why,
+                           "eps_reported": _str(event.eps_reported),
+                           "surprise_pct": _str(surprise(event)),
+                           "result": outcome(event) if surprise(event) is not None else None,
+                           "move_pct": _str(report_move(event, closes)) if day < today else None,
+                           "track": track(reports, event.when, closes),
+                           "last": last_moves(moves, found, (reaction_day(e) for e in reports
+                                                             if e.when < event.when)),
                            "themes": impact(moves, found,
                                             (reaction_day(e) for e in reports if e.when < event.when),
                                             settings.history_events,
@@ -383,7 +578,7 @@ def merge(calendar: list[dict[str, Any]], market_rows: list[dict[str, Any]]
             by_report.get((row["date"], row["key"])) or by_report.get(
                 (row["date"], isins.get(row["key"]))))
         if mine:
-            mine["themes"], mine["about"] = row["themes"], row["about"]
+            mine["themes"], mine["about"], mine["last"] = row["themes"], row["about"], row["last"]
         else:
             extra.append(row)
     return sorted(calendar + extra, key=lambda r: (r["date"], _order(r)))  # stable
