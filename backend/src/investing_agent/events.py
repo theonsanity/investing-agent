@@ -177,11 +177,20 @@ SESSION_WORDS = {"before_open": "before the US open", "during": "during the US s
 RESULT_WORDS = {"beat": "beat", "in_line": "in line", "miss": "miss"}
 
 
-def reminder(rows: list[dict[str, Any]], footer: str) -> Email | None:
-    """The evening before: one email for every held stock that reports tomorrow."""
-    if not rows:
+def briefing(rows: list[dict[str, Any]], market_rows: list[dict[str, Any]],
+             footer: str) -> Email | None:
+    """The evening before: one email for every held stock that reports tomorrow and every
+    market event tomorrow (central banks, US data, bellwether reports), with what is at
+    stake for you."""
+    if not rows and not market_rows:
         return None
     body: list[str] = []
+    if market_rows:
+        body.append("MARKET EVENTS")
+        for r in market_rows:
+            body += _market_event(r)
+        if rows:
+            body.append("YOUR EARNINGS")
     for r in rows:
         when = SESSION_WORDS[r["session"]] if r["session"] else "time not announced"
         if r["berlin_time"]:
@@ -201,10 +210,52 @@ def reminder(rows: list[dict[str, Any]], footer: str) -> Email | None:
                      f"{Decimal(r['weight_pct']):.1f}% position"
                      if r["swing_eur"] is not None and r["weight_pct"] is not None else "")
             body.append(f"  Typically moves ±{Decimal(r['typical_move_pct']):.1f}% on the day{stake}")
+        if r.get("themes"):
+            body += _stakes(r["themes"])
         body.append("")
-    body.append("The track record is history, not a forecast. " + footer)
+    body.append("The track record and the moves are history, not a forecast. " + footer)
     names = ", ".join(r["key"] for r in rows)
-    return Email(f"Earnings tomorrow: {names}", "\n".join(body), screen="calendar")
+    if not market_rows:
+        return Email(f"Earnings tomorrow: {names}", "\n".join(body), screen="calendar")
+    parts = [r["name"] + (" report" if r["kind"] == "bellwether" else "") for r in market_rows]
+    if rows:
+        parts.append(f"earnings {names}")
+    return Email(f"Tomorrow: {', '.join(parts)}", "\n".join(body), screen="calendar")
+
+
+THEMES_SHOWN = 3  # themes listed per market event in the email, most at stake first
+
+
+def _market_event(r: dict[str, Any]) -> list[str]:
+    if r["kind"] == "bellwether":
+        when = SESSION_WORDS[r["session"]] if r.get("session") else "time not announced"
+        head = f"{r['name']} ({r['key']}) reports {when}"
+    else:
+        head = r["name"]
+    if r.get("berlin_time"):
+        head += f", {r['berlin_time']} Berlin"
+    return [head, f"  {r['about']}", *_stakes(r["themes"]), ""]
+
+
+def _stakes(themes: list[dict[str, Any]]) -> list[str]:
+    """How your portfolio and your themes moved on the last events of this kind."""
+    lines: list[str] = []
+    portfolio = next((t for t in themes if t["theme"] == "portfolio"), None)
+    if portfolio is not None and portfolio["typical_pct"] is not None:
+        normal = (f", on a normal day ±{Decimal(portfolio['normal_pct']):.1f}%"
+                  if portfolio["normal_pct"] is not None else "")
+        lines.append(f"  Your portfolio moved ±{Decimal(portfolio['typical_pct']):.1f}% on the "
+                     f"last {portfolio['of']} of these days (≈ ±€{Decimal(portfolio['swing_eur']):,.0f})"
+                     f"{normal}")
+    shown = [t for t in themes if t["theme"] != "portfolio" and t["typical_pct"] is not None]
+    if shown:
+        lines.append("  Themes: " + ", ".join(
+            f"{t['theme']} ±{Decimal(t['typical_pct']):.1f}% (≈ ±€{Decimal(t['swing_eur']):,.0f}"
+            + (f", normal ±{Decimal(t['normal_pct']):.1f}%" if t["normal_pct"] is not None else "")
+            + ")" for t in shown[:THEMES_SHOWN]))
+    if not lines:
+        lines.append("  Not enough price history on past days like this yet")
+    return lines
 
 
 def _signed(value: str | None) -> str:

@@ -91,6 +91,12 @@ instruments = sa.Table(
     sa.Column("analyst_discount", sa.Numeric),  # % below the analysts' mean target (+ = below)
 )
 
+macro_events = sa.Table(
+    "macro_events", metadata,  # central-bank decisions and US data releases, past and announced
+    sa.Column("kind", sa.Text, primary_key=True),  # fomc, ecb, cpi, jobs, pce, gdp
+    sa.Column("day", sa.Date, primary_key=True),
+)
+
 # Columns added after a table was first created: create_all only creates missing tables.
 _ADDED_COLUMNS = ("ALTER TABLE instruments ADD COLUMN IF NOT EXISTS analyst_discount NUMERIC",)
 

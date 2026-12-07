@@ -1,0 +1,18 @@
+# Market events beyond your own stocks, for the Calendar and the 19:00 briefing.
+# Change a value, then redeploy.
+
+# Companies whose reports move many other stocks. Their report dates come from Yahoo like
+# your own; the calendar shows how your themes moved on their past report days.
+# `why` says what the report tells the market; it is shown next to the event.
+bellwethers:
+  NVDA:  { isin: US67066G1040, name: NVIDIA,        why: "Demand for AI chips: read across the whole AI supply chain" }
+  MSFT:  { isin: US5949181045, name: Microsoft,     why: "Hyperscaler: cloud growth and data-centre capex guidance" }
+  GOOGL: { isin: US02079K3059, name: Alphabet,      why: "Hyperscaler: capex guidance, search under AI pressure" }
+  AMZN:  { isin: US0231351067, name: Amazon,        why: "Hyperscaler: AWS growth and capex guidance" }
+  META:  { isin: US30303M1027, name: Meta,          why: "AI capex and its funding" }
+  TSM:   { isin: US8740391003, name: TSMC,          why: "Foundry for nearly all AI chips: demand and capacity outlook" }
+  ASML:  { isin: NL0010273215, name: ASML,          why: "Chip-equipment orders: the semiconductor cycle ahead" }
+  MU:    { isin: US5951121038, name: Micron,        why: "Memory prices and AI memory demand" }
+
+# How many past events of the same kind the typical move averages.
+history_events: 8

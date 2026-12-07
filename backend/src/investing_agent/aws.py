@@ -9,7 +9,8 @@ import sqlalchemy as sa
 from mangum import Mangum
 
 from investing_agent.app import DB_FREE_JOBS, create_app
-from investing_agent.config import berlin_now, edgar_from_env, engine_from_env, mailer_from_env
+from investing_agent.config import (berlin_now, edgar_from_env, engine_from_env,
+                                    event_dates_from_env, mailer_from_env)
 from investing_agent.live import blobs_from_env
 from investing_agent.market_yahoo import YahooMarket
 from investing_agent.store import create_schema
@@ -32,7 +33,8 @@ def _refresh_in_background() -> None:
 
 
 app = create_app(_engine, YahooMarket(edgar=edgar_from_env()), mailer_from_env(), berlin_now,
-                 _refresh_in_background, blobs=blobs_from_env(), venues=ScalableVenues())
+                 _refresh_in_background, blobs=blobs_from_env(), venues=ScalableVenues(),
+                 event_dates=event_dates_from_env())
 _handler = Mangum(app, api_gateway_base_path="/api", lifespan="off")
 _awake_until = 0.0
 _schema_ready = False

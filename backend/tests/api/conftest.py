@@ -101,6 +101,19 @@ class FakeMarket:
         return self.headlines.get(isin, [])
 
 
+class FakeEventDates:
+    """Central-bank and US data release dates, set by each test; a kind in `failing` raises."""
+
+    def __init__(self) -> None:
+        self.found: dict[str, list[date]] = {}
+        self.failing: set[str] = set()
+
+    def dates(self, kind: str, since: date) -> list[date]:
+        if kind in self.failing:
+            raise RuntimeError(f"{kind} page unavailable")
+        return [d for d in self.found.get(kind, []) if d >= since]
+
+
 class FakeVenues:
     """The ISINs tradable on Scalable's venues, set by each test."""
 
@@ -150,16 +163,22 @@ def venues() -> FakeVenues:
 
 
 @pytest.fixture
+def event_dates() -> FakeEventDates:
+    return FakeEventDates()
+
+
+@pytest.fixture
 def blobs() -> MemoryBlobs:
     return MemoryBlobs()
 
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           blobs: MemoryBlobs, venues: FakeVenues) -> TestClient:
+           blobs: MemoryBlobs, venues: FakeVenues, event_dates: FakeEventDates) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
-    return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues))
+    return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues,
+                                 event_dates=event_dates))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

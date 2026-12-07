@@ -15,7 +15,8 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
 6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend), plus a **rank**: the score with up to +2 points for a price well below fair value and −2 above it. **Ideas** lists suggestions and the whole market by score. Each stock also gets a **signal**, Strong Buy, Buy, Hold, Sell or Strong Sell, from its score, its discount to fair value and its trend (a failed quality gate caps it at Hold, a falling trend at Buy). **Scores** also holds the whole market: use the filters to compare your stocks with the best new picks.
 7. **Keep your SWS Watchlist at the best 30, weekly.** When **SWS Watchlist** (and Today) shows ⏰, download the file, import it into the 3️⃣ Watchlist portfolio in SWS (Add transactions → Import file), then press **Done**. See [The SWS Watchlist](#the-sws-watchlist).
-8. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
+8. **Look ahead on Calendar.** Your earnings reports and dividends, plus market events: Fed and ECB rate decisions, US data (CPI, PCE, jobs, GDP) and reports of bellwether companies (NVIDIA, the hyperscalers, TSMC, ASML, Micron). Each market event shows how much your portfolio and each theme moved on the last days like it, against a normal day, and what that is in euros. History, not a forecast.
+9. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
 
 ## The 12 rules
 
@@ -67,9 +68,12 @@ The file holds only the changes: a sell per stock leaving and a buy per new one,
 All times are Berlin time, Monday to Friday. These are the only emails the app sends.
 
 - **Every 5 minutes, 09:00–22:00:** a live check with Yahoo quotes on the rules prices can break (R1, R2, R5–R8, R12). You get an email as soon as one breaks or gets worse. Each rule and stock emails at most once until it clears. US prices are near real time; some European quotes lag up to about 15 minutes. This check never wakes the database.
+- **19:00, every day:** the briefing: held stocks that report tomorrow, and tomorrow's market events with what is at stake for your portfolio and themes. No email when nothing happens tomorrow.
 - **22:30:** closing prices, all 12 rules, and an email with anything new and anything that cleared.
 
 Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
+
+Market event dates come from the Fed's and the ECB's calendar pages and the FRED API (US data release dates). FRED needs a free API key in the SSM parameter `/investing-agent/fred-api-key` (SecureString, eu-central-1); without it, the calendar shows Fed and ECB dates only. Bellwethers and their descriptions are in [backend/src/investing_agent/market_events.yaml](backend/src/investing_agent/market_events.yaml).
 
 Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night (including each stock's distance to the analysts' target, used for the rank), and your holdings' and watchlist's company data and roles on Saturday at 08:00.
 

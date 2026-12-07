@@ -157,6 +157,7 @@ ul.reasons li { margin: 4px 0; max-width: 75ch; }
 /* Rules screens */
 .nowrap { white-space: nowrap; }
 .track { font-size: 13px; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.themes { font-size: 13px; font-variant-numeric: tabular-nums; line-height: 1.5; }
 h3.minor { font: 600 15px/1.3 var(--sans); margin: 0 0 6px; }
 .cols-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
 .bar.near { background: var(--recheck-bg); }

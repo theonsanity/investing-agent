@@ -131,8 +131,14 @@ export type Opportunity = {
 }
 export type Opportunities = { buy_zone_discount: string; strong_discount: string; rows: Opportunity[] }
 export type EarningsResult = 'beat' | 'in_line' | 'miss'
+// How your portfolio (theme 'portfolio') and each theme moved on past events of the same kind.
+export type ThemeStake = {
+  theme: string; value: string; typical_pct: string | null; of: number; normal_pct: string | null
+  swing_eur: string | null; move_pct: string | null
+}
+export type MarketKind = 'central_bank' | 'us_data' | 'bellwether'
 export type CalendarEvent = {
-  date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid'
+  date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid' | MarketKind
   key: string; name: string; held: boolean; role: Role | null; weight_pct: string | null; value: string | null
   // earnings
   session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
@@ -143,6 +149,8 @@ export type CalendarEvent = {
   track?: { last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number }
   // dividends
   amount?: string | null; currency?: string | null
+  // market events, and bellwether reports of stocks you hold
+  about?: string; themes?: ThemeStake[]
 }
 export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
 

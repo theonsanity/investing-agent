@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import (benchmark, events, inputs, live, opportunities, pretrade,
+from investing_agent import (benchmark, events, inputs, live, macro, opportunities, pretrade,
                              scalable, scoring, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
@@ -89,11 +89,13 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
                blobs: live.Blobs | None = None,
-               venues: universe.Venues | None = None) -> FastAPI:
+               venues: universe.Venues | None = None,
+               event_dates: macro.Source | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to refresh prices and the snapshot in the
     background. `blobs` keeps the live check's snapshot, alert state and latest quotes.
-    `venues` lists what is tradable on Scalable, for the screener's universe."""
+    `venues` lists what is tradable on Scalable, for the screener's universe.
+    `event_dates` gives central-bank and US data release dates for the calendar."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
     store = blobs if blobs is not None else live.MemoryBlobs()
@@ -370,6 +372,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         no company data yet get it too, so Scores never has to fetch it during a request."""
         isins = {row.isin for row in load_rows(broker_rows.c.isin != "")}
         isins.add(load_settings().benchmark_isin)
+        # Bellwethers: their report dates and prices, for the market events on the calendar.
+        isins |= {bw.isin for bw in macro.config().bellwethers}
         with engine.connect() as db:
             watched = set(db.scalars(sa.select(watchlist.c.isin)))
         market.refresh(isins | watched)
@@ -399,8 +403,10 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             [line.isin for p in book.positions for line in p.lines] + list(watched)))
         items = [i for i in events.instruments(book, watched)
                  if not set(i.isins) <= unfetched]
-        return {"today": today.isoformat(), "days": days, "footer": FOOTER,
-                "events": events.calendar(market, items, today, min(max(days, 7), 365))}
+        span = min(max(days, 7), 365)
+        found = macro.merge(events.calendar(market, items, today, span),
+                            macro.rows(market, book, macro.stored(engine), today, span))
+        return {"today": today.isoformat(), "days": days, "footer": FOOTER, "events": found}
 
     def opportunity_rows() -> list[dict[str, Any]]:
         book, _ = current_book()
@@ -460,18 +466,29 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         store.put(OPPORTUNITIES, json.dumps({r["isin"]: r["level"] for r in now}).encode())
         return {"opportunities": len(now), "emailed": [r["key"] for r in new]}
 
-    @app.post("/jobs/earnings-reminder")
-    def earnings_reminder() -> dict[str, Any]:
-        """Every evening: email about held stocks that report tomorrow."""
+    @app.post("/jobs/briefing")
+    def briefing() -> dict[str, Any]:
+        """Every evening at 19:00: one email about tomorrow: held stocks that report, and
+        market events (central banks, US data, bellwether reports) with your stake."""
         book, _ = current_book()
         today = clock().date()
         tomorrow = (today + timedelta(days=1)).isoformat()
         held = [i for i in events.instruments(book, {}) if i.held]
-        rows = [r for r in events.calendar(market, held, today, days=1)
-                if r["kind"] == "earnings" and r["date"] == tomorrow]
-        if (email := events.reminder(rows, FOOTER)) is not None:
+        found = macro.merge(events.calendar(market, held, today, days=1),
+                            macro.rows(market, book, macro.stored(engine), today, days=1))
+        mine = [r for r in found if r["kind"] == "earnings" and r["date"] == tomorrow]
+        others = [r for r in found if r["kind"] in ("central_bank", "us_data", "bellwether")
+                  and r["date"] == tomorrow]
+        if (email := events.briefing(mine, others, FOOTER)) is not None:
             mailer.send(email)
-        return {"reminded": [r["key"] for r in rows]}
+        return {"reminded": [r["key"] for r in mine], "market": [r["key"] for r in others]}
+
+    @app.post("/jobs/refresh-macro")
+    def refresh_macro() -> dict[str, Any]:
+        """Every evening before the briefing: Fed, ECB and US data release dates."""
+        if event_dates is None:
+            return {"skipped": "no source configured"}
+        return macro.refresh(engine, event_dates, clock().date())
 
     @app.post("/jobs/refresh-calendar")
     def refresh_calendar() -> dict[str, Any]:
@@ -502,7 +519,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
             "evening-check": evening_check, "refresh-calendar": refresh_calendar,
-            "earnings-reminder": earnings_reminder,
+            "briefing": briefing, "refresh-macro": refresh_macro,
             "opportunities": opportunities_job, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):

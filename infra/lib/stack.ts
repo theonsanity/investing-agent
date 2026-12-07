@@ -88,11 +88,15 @@ export class InvestingAgentStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     })
+    // The FRED API key (US data release dates) is an SSM SecureString created by hand, so the
+    // key never passes through the stack. AWS's own key (aws/ssm) decrypts it.
+    const fredKeyParameter = '/investing-agent/fred-api-key'
     const jobs = backend('Jobs', 'investing_agent.aws.jobs', Duration.minutes(15), {
       ALERT_EMAIL_FROM: props.alertEmail,
       ALERT_EMAIL_TO: props.alertEmail,
       SEC_CONTACT_EMAIL: props.alertEmail, // SEC EDGAR asks for a contact in the User-Agent
       SNAPSHOT_BUCKET: snapshots.bucketName,
+      FRED_API_KEY_PARAMETER: fredKeyParameter,
     })
     // The API starts the jobs in the background after an upload, so new stocks get prices,
     // and rewrites the snapshot when an input changes.
@@ -101,6 +105,10 @@ export class InvestingAgentStack extends Stack {
       SNAPSHOT_BUCKET: snapshots.bucketName,
     })
     jobs.grantInvoke(api)
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${fredKeyParameter}`],
+    }))
     snapshots.grantReadWrite(jobs)
     snapshots.grantReadWrite(api)
 
@@ -125,9 +133,10 @@ export class InvestingAgentStack extends Stack {
     // changed, tomorrow's snapshot; then dividend dates for the calendar (last: a Yahoo failure
     // there must not hold up the rule check), and an email about new opportunities.
     run('EveningRun', { ...berlin, minute: '30', hour: '22', weekDay: 'MON-FRI' }, ['refresh-market', 'match-tickers', 'evening-check', 'refresh-calendar', 'opportunities'])
-    // Every evening, weekends too (Monday's reports are announced on Sunday): an email about
-    // held stocks that report tomorrow.
-    run('EarningsReminder', { ...berlin, minute: '0', hour: '18' }, ['earnings-reminder'])
+    // Every evening at 19:00, weekends too (Monday's reports are announced on Sunday): fresh
+    // Fed, ECB and US data release dates, then one briefing email about tomorrow: held stocks
+    // that report, and market events with what is at stake for your themes.
+    run('Briefing', { ...berlin, minute: '0', hour: '19' }, ['refresh-macro', 'briefing'])
     // Scores: the tradable list on a weekday evening (gettex keeps its files for a day, so
     // none exist at weekends), Saturday-night batches of 13 minutes that classify, check market
     // caps and score the whole universe, then fresh fundamentals for holdings and watchlist,
