@@ -15,8 +15,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
-from investing_agent import (benchmark, events, inputs, live, opportunities, pretrade,
-                             scalable, scoring, sws_export, tax, universe)
+from investing_agent import (benchmark, events, inputs, live, macro, opportunities, pretrade,
+                             scalable, scoring, shocks, storylines, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -48,6 +48,15 @@ class TradeRequest(BaseModel):
         if self.side == "sell" and self.shares is None:
             raise ValueError("a sell needs a number of shares")
         return self
+
+
+class StorylineChange(BaseModel):
+    """A new storyline, or changes to one; fields left out stay as they are."""
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    about: str | None = Field(default=None, max_length=300)
+    query: str | None = Field(default=None, min_length=2, max_length=80)
+    impacts: dict[str, Literal["up", "down"]] | None = None
+    status: Literal["active", "proposed", "stopped"] | None = None
 
 
 class RoleChoice(BaseModel):
@@ -89,11 +98,19 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                clock: Callable[[], datetime] = datetime.now,
                on_upload: Callable[[], None] | None = None,
                blobs: live.Blobs | None = None,
-               venues: universe.Venues | None = None) -> FastAPI:
+               venues: universe.Venues | None = None,
+               event_dates: macro.Source | None = None,
+               explainer: shocks.Explainer | None = None,
+               news: storylines.NewsSearch | None = None,
+               reader: storylines.Reader | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to refresh prices and the snapshot in the
     background. `blobs` keeps the live check's snapshot, alert state and latest quotes.
-    `venues` lists what is tradable on Scalable, for the screener's universe."""
+    `venues` lists what is tradable on Scalable, for the screener's universe.
+    `event_dates` gives central-bank and US data release dates for the calendar.
+    `explainer` (Claude) writes one line on the likely reason for a theme shock.
+    `news` counts each storyline's headlines per day; `reader` (Claude) summarizes the
+    storylines that heat up and proposes new ones."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
     store = blobs if blobs is not None else live.MemoryBlobs()
@@ -137,7 +154,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     def snapshot_quietly() -> None:
         try:
             snapshot()
-        except Exception:  # noqa: BLE001 - an input was saved; the evening run retries
+        except Exception:
             log.exception("Snapshot after an input change failed")
 
     scores_api, score_jobs, scored = scoring.router(engine, market, source, load_rows, clock, venues,
@@ -370,6 +387,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         no company data yet get it too, so Scores never has to fetch it during a request."""
         isins = {row.isin for row in load_rows(broker_rows.c.isin != "")}
         isins.add(load_settings().benchmark_isin)
+        # Bellwethers: their report dates and prices, for the market events on the calendar.
+        isins |= {bw.isin for bw in macro.config().bellwethers}
         with engine.connect() as db:
             watched = set(db.scalars(sa.select(watchlist.c.isin)))
         market.refresh(isins | watched)
@@ -399,8 +418,12 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             [line.isin for p in book.positions for line in p.lines] + list(watched)))
         items = [i for i in events.instruments(book, watched)
                  if not set(i.isins) <= unfetched]
-        return {"today": today.isoformat(), "days": days, "footer": FOOTER,
-                "events": events.calendar(market, items, today, min(max(days, 7), 365))}
+        span = min(max(days, 7), 365)
+        found = macro.merge(events.calendar(market, items, today, span),
+                            macro.rows(market, book, macro.stored(engine), today, span)
+                            + shocks.stored(engine, today - timedelta(days=events.PAST_DAYS),
+                                            today))
+        return {"today": today.isoformat(), "days": days, "footer": FOOTER, "events": found}
 
     def opportunity_rows() -> list[dict[str, Any]]:
         book, _ = current_book()
@@ -460,18 +483,78 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         store.put(OPPORTUNITIES, json.dumps({r["isin"]: r["level"] for r in now}).encode())
         return {"opportunities": len(now), "emailed": [r["key"] for r in new]}
 
-    @app.post("/jobs/earnings-reminder")
-    def earnings_reminder() -> dict[str, Any]:
-        """Every evening: email about held stocks that report tomorrow."""
+    @app.post("/jobs/briefing")
+    def briefing() -> dict[str, Any]:
+        """Every evening at 19:00: one email about tomorrow: held stocks that report, and
+        market events (central banks, US data, bellwether reports) with your stake."""
         book, _ = current_book()
         today = clock().date()
         tomorrow = (today + timedelta(days=1)).isoformat()
         held = [i for i in events.instruments(book, {}) if i.held]
-        rows = [r for r in events.calendar(market, held, today, days=1)
-                if r["kind"] == "earnings" and r["date"] == tomorrow]
-        if (email := events.reminder(rows, FOOTER)) is not None:
+        found = macro.merge(events.calendar(market, held, today, days=1),
+                            macro.rows(market, book, macro.stored(engine), today, days=1))
+        mine = [r for r in found if r["kind"] == "earnings" and r["date"] == tomorrow]
+        others = [r for r in found if r["kind"] in ("central_bank", "us_data", "bellwether")
+                  and r["date"] == tomorrow]
+        moved = shocks.stored(engine, today, today)
+        stories = storylines.for_briefing(engine, book, market, today)
+        if (email := events.briefing(mine, others, FOOTER, moved, stories)) is not None:
             mailer.send(email)
-        return {"reminded": [r["key"] for r in rows]}
+        return {"reminded": [r["key"] for r in mine], "market": [r["key"] for r in others],
+                "shocks": [r["key"] for r in moved], "storylines": [r["id"] for r in stories]}
+
+    @app.post("/jobs/storylines")
+    def storylines_job() -> dict[str, Any]:
+        """Every evening before the briefing: yesterday's headline count per storyline,
+        each storyline's heat, and Claude's summaries and proposals."""
+        if news is None:
+            return {"skipped": "no news source configured"}
+        book, _ = current_book()
+        return storylines.run(engine, book, market, news, reader, clock())
+
+    @app.get("/storylines")
+    def get_storylines() -> dict[str, Any]:
+        """Every storyline with its heat, daily headline counts, latest headlines and your
+        euros on each side of its map."""
+        book, _ = current_book()
+        today = clock().date()
+        storylines.seed(engine, today)
+        return {"today": today.isoformat(),
+                "rows": storylines.overview(engine, book, market, today),
+                "targets": storylines.target_names(book)}
+
+    @app.put("/storylines/{key}")
+    def put_storyline(key: str, change: StorylineChange) -> dict[str, Any]:
+        """Create a storyline, or keep, stop, rename or re-map one."""
+        if not storylines.save(engine, key, change.model_dump(exclude_none=True),
+                               clock().date()):
+            raise HTTPException(422, "A new storyline needs a name and a search.")
+        return {"id": key}
+
+    @app.post("/jobs/shocks")
+    def shocks_job() -> dict[str, Any]:
+        """Weekdays at 19:00: themes that moved far more than normal today, on the live
+        check's latest quotes, with headlines and Claude's line on the likely reason."""
+        now = clock()
+        if now.weekday() >= 5:
+            return {"skipped": "weekend"}
+        book, _ = current_book()
+        quotes = live.latest_quotes(store)
+        if quotes is not None and quotes[0].date() == now.date():
+            prices = quotes[1]
+        else:
+            prices = source.live_prices(sorted({line.isin for p in book.positions
+                                                for line in p.lines}))
+        if not prices:
+            return {"skipped": "no live prices today"}
+        return shocks.run(engine, book, market, prices, now, explainer)
+
+    @app.post("/jobs/refresh-macro")
+    def refresh_macro() -> dict[str, Any]:
+        """Every evening before the briefing: Fed, ECB and US data release dates."""
+        if event_dates is None:
+            return {"skipped": "no source configured"}
+        return macro.refresh(engine, event_dates, clock().date())
 
     @app.post("/jobs/refresh-calendar")
     def refresh_calendar() -> dict[str, Any]:
@@ -502,7 +585,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
             "evening-check": evening_check, "refresh-calendar": refresh_calendar,
-            "earnings-reminder": earnings_reminder,
+            "briefing": briefing, "refresh-macro": refresh_macro, "shocks": shocks_job,
+            "storylines": storylines_job,
             "opportunities": opportunities_job, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):

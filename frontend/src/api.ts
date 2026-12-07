@@ -131,8 +131,14 @@ export type Opportunity = {
 }
 export type Opportunities = { buy_zone_discount: string; strong_discount: string; rows: Opportunity[] }
 export type EarningsResult = 'beat' | 'in_line' | 'miss'
+// How your portfolio (theme 'portfolio') and each theme moved on past events of the same kind.
+export type ThemeStake = {
+  theme: string; value: string; typical_pct: string | null; of: number; normal_pct: string | null
+  swing_eur: string | null; move_pct: string | null
+}
+export type MarketKind = 'central_bank' | 'us_data' | 'bellwether' | 'shock'
 export type CalendarEvent = {
-  date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid'
+  date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid' | MarketKind
   key: string; name: string; held: boolean; role: Role | null; weight_pct: string | null; value: string | null
   // earnings
   session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
@@ -143,8 +149,31 @@ export type CalendarEvent = {
   track?: { last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number }
   // dividends
   amount?: string | null; currency?: string | null
+  // market events, and bellwether reports of stocks you hold
+  about?: string; themes?: ThemeStake[]
+  // a theme shock: a theme that moved far more than on a normal day
+  theme?: string; normal_pct?: string; reason?: string | null; same_day?: string[]
+  movers?: { key: string; name: string; move_pct: string }[]
+  headlines?: { key: string; title: string; publisher: string; published: string }[]
 }
 export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
+
+export type Heat = 'heating up' | 'building' | 'steady' | 'cooling' | 'collecting'
+export type StorylineStatus = 'active' | 'proposed' | 'stopped'
+export type Direction = 'up' | 'down'
+export interface Storyline {
+  id: string; name: string; about: string; query: string
+  status: StorylineStatus; origin: 'seed' | 'claude' | 'you'; created: string
+  heat: Heat | null; recent: string | null; normal: string | null; summary: string | null
+  series: { day: string; count: number }[]
+  headlines: { title: string; publisher: string; published: string }[]
+  sides: { target: string; direction: Direction; value: string; move_pct: string | null }[]
+  up_eur: string; down_eur: string
+}
+export interface Storylines { today: string; rows: Storyline[]; targets: string[] }
+export interface StorylineChange {
+  name?: string; about?: string; query?: string; impacts?: Record<string, Direction>; status?: StorylineStatus
+}
 
 export class ApiError extends Error {}
 export class SignedOut extends ApiError {}
@@ -206,6 +235,9 @@ export const api = {
   },
   review: () => request<Review>('/review'),
   calendar: () => request<Calendar>('/calendar'),
+  storylines: () => request<Storylines>('/storylines'),
+  setStoryline: (id: string, change: StorylineChange) =>
+    request<{ id: string }>(`/storylines/${encodeURIComponent(id)}`, json('PUT', change)),
   opportunities: () => request<Opportunities>('/opportunities'),
   check: (side: 'buy' | 'sell', ticker: string, size: string) =>
     request<TradeCheck>('/check', json('POST', side === 'buy' ? { side, ticker, amount: size } : { side, ticker, shares: size })),

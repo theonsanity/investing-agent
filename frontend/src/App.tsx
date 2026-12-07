@@ -11,12 +11,14 @@ import Rules from './screens/Rules'
 import Analyze from './screens/Analyze'
 import Ideas from './screens/Ideas'
 import Calendar from './screens/Calendar'
+import Stories from './screens/Stories'
 
 const SCREENS = {
   today: { label: 'Today', render: () => <Today /> },
   rules: { label: 'Rules', render: () => <Rules /> },
   holdings: { label: 'Holdings', render: () => <Holdings /> },
   calendar: { label: 'Calendar', render: () => <Calendar /> },
+  stories: { label: 'Storylines', render: () => <Stories /> },
   analyze: { label: 'Scores', render: () => <Analyze /> },
   ideas: { label: 'SWS Watchlist', render: () => <Ideas /> },
   check: { label: 'Check a trade', render: () => <Check /> },

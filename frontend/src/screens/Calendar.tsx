@@ -1,11 +1,18 @@
 import { useState } from 'react'
-import { api, ROLE_LABELS, type CalendarEvent } from '../api'
+import { api, ROLE_LABELS, type CalendarEvent, type ThemeStake } from '../api'
 import { eur, pct, pctText, tone } from '../format'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 
 const SESSION = { before_open: 'before the US open', during: 'during the US session', after_close: 'after the US close' }
-const KIND = { earnings: '📊 Earnings', ex_dividend: '✂️ Ex-dividend', dividend_paid: '💶 Dividend paid' }
+const KIND = {
+  earnings: '📊 Earnings', ex_dividend: '✂️ Ex-dividend', dividend_paid: '💶 Dividend paid',
+  central_bank: '🏦 Central bank', us_data: '📈 US data', bellwether: '🔔 Bellwether report',
+  shock: '⚡ Theme shock',
+}
+const isMarket = (e: CalendarEvent) => e.kind === 'central_bank' || e.kind === 'us_data' || e.kind === 'bellwether' || e.kind === 'shock'
+const THEMES_SHOWN = 4
+const themeName = (t: string) => t === 'portfolio' ? 'Portfolio' : t.split('_').join(' ')
 
 const dayLabel = (iso: string, today: string) => {
   const days = Math.round((Date.parse(iso) - Date.parse(today)) / 86_400_000)
@@ -18,7 +25,42 @@ const dayLabel = (iso: string, today: string) => {
 const money = (amount: string | null | undefined, currency: string | null | undefined) =>
   amount == null ? null : `${Number(amount).toFixed(2)} ${currency ?? ''}`.trim()
 
+/** How your portfolio and themes moved on past events of this kind (or on this one, when past). */
+function Themes({ themes, past }: { themes: ThemeStake[]; past: boolean }) {
+  const shown = themes.filter((t) => past ? t.move_pct != null : t.typical_pct != null)
+  if (!shown.length) return <div className="muted">not enough price history on days like this yet</div>
+  const head = shown[0].theme === 'portfolio' ? shown[0] : null
+  const rest = head ? shown.slice(1) : shown
+  const line = (t: ThemeStake) => past
+    ? <><span className={tone(t.move_pct)}>{pct(t.move_pct, true)}</span> that day</>
+    : <span title={`Average size of the move on the last ${t.of} of these days, up or down. A normal day: ±${pct(t.normal_pct)}.`}>
+      ±{pct(t.typical_pct)} <span className="muted">(normal ±{pct(t.normal_pct)})</span> ≈ ±{eur(t.swing_eur)}
+    </span>
+  return <div className="themes">
+    {head ? <div><strong>{themeName(head.theme)}</strong> {line(head)}</div> : null}
+    {rest.slice(0, THEMES_SHOWN).map((t) => <div key={t.theme}>{themeName(t.theme)} {line(t)}</div>)}
+  </div>
+}
+
+function Shock({ e }: { e: CalendarEvent }) {
+  return <>
+    {e.reason ? <div><span className="muted">Likely reason (Claude, from the headlines only):</span> {e.reason}</div> : null}
+    {e.movers?.length ? <div className="muted">Moved by {e.movers.map((m) => `${m.key} ${pct(m.move_pct, true)}`).join(', ')}</div> : null}
+    {e.headlines?.slice(0, 3).map((h) => <div key={h.title} className="muted">· {h.key}: {h.title} ({h.publisher})</div>)}
+    {e.headlines && !e.headlines.length ? <div className="muted">no recent headlines for these stocks</div> : null}
+    {e.same_day?.length ? <div>Same day: {e.same_day.join(', ')}</div> : null}
+  </>
+}
+
 function Detail({ e, past }: { e: CalendarEvent; past: boolean }) {
+  if (e.kind === 'shock') return <Shock e={e} />
+  if (isMarket(e)) {
+    const when = e.kind === 'bellwether'
+      ? (e.session ? `${SESSION[e.session]}${e.berlin_time ? ` (${e.berlin_time} Berlin)` : ''}` : 'time not announced')
+      : `${e.berlin_time} Berlin`
+    return <>{when}{e.eps_estimate != null ? <> · EPS {e.eps_estimate} expected</> : null}
+      <div className="muted">{e.about}</div></>
+  }
   if (e.kind !== 'earnings') {
     const amount = money(e.amount, e.currency)
     return <>{amount ? `${amount} per share` : 'amount not announced'}
@@ -65,6 +107,11 @@ function Track({ e }: { e: CalendarEvent }) {
 }
 
 function Stake({ e, past }: { e: CalendarEvent; past: boolean }) {
+  if (e.kind === 'shock') return <>
+    <span className={tone(e.move_pct)}>{Number(e.swing_eur) >= 0 ? '+' : '−'}{eur(String(Math.abs(Number(e.swing_eur))))}</span>
+    <span className="muted"> on {eur(e.value)}</span>
+  </>
+  if (isMarket(e)) return e.themes ? <Themes themes={e.themes} past={past} /> : null
   if (!e.held) return <span className="muted">watchlist</span>
   return <>
     {pct(e.weight_pct)}{e.role ? <span className="muted"> · {ROLE_LABELS[e.role] ?? e.role}</span> : null}
@@ -72,6 +119,7 @@ function Stake({ e, past }: { e: CalendarEvent; past: boolean }) {
       ? <div className={tone(e.since_eur)} title="What the stock's move since the report did to your position">{Number(e.since_eur) >= 0 ? '+' : '−'}{eur(String(Math.abs(Number(e.since_eur))))} since</div> : null}
     {e.kind === 'earnings' && !past && e.swing_eur != null
       ? <div className="muted" title="Your position × the stock's typical report-day move">≈ ±{eur(e.swing_eur)} on the day</div> : null}
+    {e.themes ? <><div className="muted">bellwether: your themes on its report days</div><Themes themes={e.themes} past={past} /></> : null}
   </>
 }
 
@@ -79,7 +127,7 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
   return (
     <table>
       <thead>
-        <tr><th>Date</th><th>Stock</th><th>Event</th><th>Details</th><th>Last 3 reports</th><th>Your stake</th></tr>
+        <tr><th>Date</th><th>Stock or event</th><th>Event</th><th>Details</th><th>Last 3 reports</th><th>Your stake</th></tr>
       </thead>
       <tbody>
         {rows.map((e) => {
@@ -87,7 +135,12 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
           return (
             <tr key={`${e.date}-${e.kind}-${e.key}`}>
               <td className="nowrap">{day.date} <span className="isin">{day.when}</span></td>
-              <td><strong>{e.held ? e.key : e.name}</strong> {e.held && e.name !== e.key ? <span className="muted">{e.name}</span> : null}</td>
+              <td>{isMarket(e)
+                ? e.kind === 'shock'
+                  ? <><strong>{themeName(e.key)}</strong> <span className={tone(e.move_pct)}>{pct(e.move_pct, true)}</span>
+                    <div className="muted">normal day ±{pct(e.normal_pct)}</div></>
+                  : <><strong>{e.name}</strong>{e.kind === 'bellwether' ? <span className="muted"> {e.key}</span> : null}</>
+                : <><strong>{e.held ? e.key : e.name}</strong> {e.held && e.name !== e.key ? <span className="muted">{e.name}</span> : null}</>}</td>
               <td className="nowrap">{KIND[e.kind]}</td>
               <td><Detail e={e} past={day.past} /></td>
               <td className="nowrap"><Track e={e} /></td>
@@ -103,10 +156,11 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
 export default function Calendar() {
   const calendar = useLoad(api.calendar)
   const [watchlist, setWatchlist] = useState(true)
+  const [marketEvents, setMarketEvents] = useState(true)
   return (
     <State of={calendar} what="the calendar">
       {(data) => {
-        const rows = data.events.filter((e) => watchlist || e.held)
+        const rows = data.events.filter((e) => (watchlist || e.held) && (marketEvents || !isMarket(e)))
         const upcoming = rows.filter((e) => e.date >= data.today)
         const recent = rows.filter((e) => e.date < data.today).reverse()
         const next = rows.find((e) => e.held && e.kind === 'earnings' && e.date >= data.today)
@@ -118,6 +172,9 @@ export default function Calendar() {
                 the next {data.days} days and the last two weeks ·{' '}
                 <button className="link-button" onClick={() => setWatchlist(!watchlist)}>
                   {watchlist ? 'Holdings only' : 'Show the watchlist too'}
+                </button>{' '}·{' '}
+                <button className="link-button" onClick={() => setMarketEvents(!marketEvents)}>
+                  {marketEvents ? 'Hide market events' : 'Show market events'}
                 </button>
               </span>
             </div>
@@ -127,6 +184,15 @@ export default function Calendar() {
               {' '}Reports move a stock most: <strong>typically moves</strong> is the average size of its move on the
               last report days (up or down), and <strong>≈ ±€</strong> is what that would mean for your position. R11
               lets the second tranche of a new position follow only after a report.
+            </p>
+            <p className="note">
+              <strong>Market events</strong>: 🏦 Fed and ECB rate decisions, 📈 US data (inflation, jobs, GDP) and
+              🔔 reports of bellwether companies that move many other stocks. ⚡ A theme shock is a day when one of
+              your themes moved far more than on a normal day (checked at 19:00 with live prices), with the stocks that
+              moved it, their headlines and Claude's one-line reading of those headlines. For each one, <strong>your
+              stake</strong> shows how much your portfolio and each of your themes moved on the last days like it,
+              against a normal day, and what that is in euros. When the event day is clearly larger than normal, the
+              event matters for that theme. History, not a forecast: it says nothing about the direction.
             </p>
             <p className="note legend">
               <strong>Last 3 reports</strong>: ✓ beat, = in line, ✗ missed the analysts' EPS estimate, by how
