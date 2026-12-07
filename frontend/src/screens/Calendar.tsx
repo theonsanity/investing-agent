@@ -22,7 +22,7 @@ const monthYear = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { m
 function Euros({ value, suffix }: { value: string | number | null | undefined; suffix?: string }) {
   if (value == null) return null
   const n = Number(value)
-  return <span className={tone(String(n))}>{n > 0 ? '+' : n < 0 ? '−' : ''}{eur(String(Math.abs(n)))}{suffix}</span>
+  return <span className={`nowrap ${tone(String(n)) ?? ''}`}>{n > 0 ? '+' : n < 0 ? '−' : ''}{eur(String(Math.abs(n)))}{suffix}</span>
 }
 
 const dayLabel = (iso: string, today: string) => {
@@ -102,7 +102,7 @@ function LastReports({ e }: { e: CalendarEvent }) {
   if (!t) return null
   if (!t.last.length) return <div className="muted">No past reports with an estimate.</div>
   return <div className="lines">
-    <div>Last {t.last.length} reports:</div>
+    <div>{t.last.length === 1 ? 'The last report' : `Last ${t.last.length} reports`}:</div>
     {t.last.map((r) => (
       <div key={r.date} className="track-line">
         <span className={RESULT[r.result].cls}>{RESULT[r.result].mark} {shortDate(r.date)}: {RESULT[r.result].word}
@@ -135,7 +135,7 @@ function LastDays({ e }: { e: CalendarEvent }) {
   if (!e.last?.length || e.kind === 'earnings') return null
   const what = e.kind === 'bellwether' ? `${e.key} reports` : e.key === 'fomc' ? 'Fed decisions' : e.key === 'ecb' ? 'ECB decisions' : 'releases'
   return <div className="lines">
-    <div>Your portfolio on the last {e.last.length} {what}:</div>
+    <div>Your portfolio on the last {e.last.length === 1 ? what.replace(/s$/, '') : `${e.last.length} ${what}`}:</div>
     {e.last.map((d) => <div key={d.date} className="track-line">{shortDate(d.date)}: <span className={tone(d.move_pct)}>{pct(d.move_pct, true)}</span> <span className="muted">(<Euros value={d.eur} />)</span></div>)}
   </div>
 }
@@ -179,10 +179,10 @@ function Themes({ themes }: { themes: ThemeStake[] }) {
   return <div className="lines">
     {p?.typical_pct != null
       ? <div title={`The average size of the move on the last ${p.of} days like this one, up or down.`}>
-        Your portfolio usually moves <strong>±{pct(p.typical_pct)}</strong> on these days → <strong>±{eur(p.swing_eur)}</strong>
+        Your portfolio usually moves <strong>±{pct(p.typical_pct)}</strong> on these days → <strong className="nowrap">±{eur(p.swing_eur)}</strong>
         {p.normal_pct != null ? <span className="muted"> (a normal day: ±{pct(p.normal_pct)})</span> : null}
       </div> : null}
-    {rest.length ? <div>Most exposed: {rest.map((t, n) => <span key={t.theme}>{n ? ', ' : ''}{themeName(t.theme)} ±{pct(t.typical_pct)} (±{eur(t.swing_eur)})</span>)}</div> : null}
+    {rest.length ? <div>Most exposed: {rest.map((t, n) => <span key={t.theme}>{n ? ', ' : ''}{themeName(t.theme)} ±{pct(t.typical_pct)} <span className="nowrap">(±{eur(t.swing_eur)})</span></span>)}</div> : null}
   </div>
 }
 
