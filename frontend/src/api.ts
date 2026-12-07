@@ -136,7 +136,7 @@ export type ThemeStake = {
   theme: string; value: string; typical_pct: string | null; of: number; normal_pct: string | null
   swing_eur: string | null; move_pct: string | null
 }
-export type MarketKind = 'central_bank' | 'us_data' | 'bellwether'
+export type MarketKind = 'central_bank' | 'us_data' | 'bellwether' | 'shock'
 export type CalendarEvent = {
   date: string; kind: 'earnings' | 'ex_dividend' | 'dividend_paid' | MarketKind
   key: string; name: string; held: boolean; role: Role | null; weight_pct: string | null; value: string | null
@@ -151,6 +151,10 @@ export type CalendarEvent = {
   amount?: string | null; currency?: string | null
   // market events, and bellwether reports of stocks you hold
   about?: string; themes?: ThemeStake[]
+  // a theme shock: a theme that moved far more than on a normal day
+  theme?: string; normal_pct?: string; reason?: string | null; same_day?: string[]
+  movers?: { key: string; name: string; move_pct: string }[]
+  headlines?: { key: string; title: string; publisher: string; published: string }[]
 }
 export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
 

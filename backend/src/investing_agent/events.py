@@ -178,13 +178,18 @@ RESULT_WORDS = {"beat": "beat", "in_line": "in line", "miss": "miss"}
 
 
 def briefing(rows: list[dict[str, Any]], market_rows: list[dict[str, Any]],
-             footer: str) -> Email | None:
-    """The evening before: one email for every held stock that reports tomorrow and every
-    market event tomorrow (central banks, US data, bellwether reports), with what is at
-    stake for you."""
-    if not rows and not market_rows:
+             footer: str, shocks: list[dict[str, Any]] | None = None) -> Email | None:
+    """The 19:00 email: today's theme shocks, then every held stock that reports tomorrow
+    and every market event tomorrow (central banks, US data, bellwether reports), with what
+    is at stake for you."""
+    shocks = shocks or []
+    if not rows and not market_rows and not shocks:
         return None
     body: list[str] = []
+    if shocks:
+        body.append("TODAY'S BIG MOVES")
+        for r in shocks:
+            body += _shock(r)
     if market_rows:
         body.append("MARKET EVENTS")
         for r in market_rows:
@@ -215,12 +220,40 @@ def briefing(rows: list[dict[str, Any]], market_rows: list[dict[str, Any]],
         body.append("")
     body.append("The track record and the moves are history, not a forecast. " + footer)
     names = ", ".join(r["key"] for r in rows)
-    if not market_rows:
+    moved = ", ".join(f"{r['theme']} {_signed(r['move_pct'])}" for r in shocks)
+    if not market_rows and not shocks:
         return Email(f"Earnings tomorrow: {names}", "\n".join(body), screen="calendar")
     parts = [r["name"] + (" report" if r["kind"] == "bellwether" else "") for r in market_rows]
     if rows:
         parts.append(f"earnings {names}")
-    return Email(f"Tomorrow: {', '.join(parts)}", "\n".join(body), screen="calendar")
+    subject = "; ".join(([f"Big moves today: {moved}"] if shocks else [])
+                        + ([f"Tomorrow: {', '.join(parts)}"] if parts else []))
+    return Email(subject, "\n".join(body), screen="calendar")
+
+
+HEADLINES_SHOWN = 4
+
+
+def _shock(r: dict[str, Any]) -> list[str]:
+    """A theme that moved far more than normal today: who moved it and the likely reason."""
+    euros = Decimal(r["swing_eur"])
+    sign = "+" if euros >= 0 else "−"
+    head = (f"{r['theme']} {_signed(r['move_pct'])} today (normal day ±"
+            f"{Decimal(r['normal_pct']):.1f}%), {sign}€{abs(euros):,.0f} "
+            f"on your €{Decimal(r['value']):,.0f}")
+    lines = [head]
+    if r["movers"]:
+        lines.append("  Moved by: " + ", ".join(f"{m['key']} {_signed(m['move_pct'])}"
+                                               for m in r["movers"]))
+    if r.get("reason"):
+        lines.append(f"  Likely reason (Claude, from the headlines only): {r['reason']}")
+    for h in r["headlines"][:HEADLINES_SHOWN]:
+        lines.append(f"  - {h['key']}: {h['title']} ({h['publisher']})")
+    if not r["headlines"]:
+        lines.append("  No recent headlines for the stocks that moved it")
+    if r.get("same_day"):
+        lines.append("  Same day: " + ", ".join(r["same_day"]))
+    return [*lines, ""]
 
 
 THEMES_SHOWN = 3  # themes listed per market event in the email, most at stake first

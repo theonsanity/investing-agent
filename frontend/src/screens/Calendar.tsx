@@ -8,8 +8,9 @@ const SESSION = { before_open: 'before the US open', during: 'during the US sess
 const KIND = {
   earnings: '📊 Earnings', ex_dividend: '✂️ Ex-dividend', dividend_paid: '💶 Dividend paid',
   central_bank: '🏦 Central bank', us_data: '📈 US data', bellwether: '🔔 Bellwether report',
+  shock: '⚡ Theme shock',
 }
-const isMarket = (e: CalendarEvent) => e.kind === 'central_bank' || e.kind === 'us_data' || e.kind === 'bellwether'
+const isMarket = (e: CalendarEvent) => e.kind === 'central_bank' || e.kind === 'us_data' || e.kind === 'bellwether' || e.kind === 'shock'
 const THEMES_SHOWN = 4
 const themeName = (t: string) => t === 'portfolio' ? 'Portfolio' : t.split('_').join(' ')
 
@@ -41,7 +42,18 @@ function Themes({ themes, past }: { themes: ThemeStake[]; past: boolean }) {
   </div>
 }
 
+function Shock({ e }: { e: CalendarEvent }) {
+  return <>
+    {e.reason ? <div><span className="muted">Likely reason (Claude, from the headlines only):</span> {e.reason}</div> : null}
+    {e.movers?.length ? <div className="muted">Moved by {e.movers.map((m) => `${m.key} ${pct(m.move_pct, true)}`).join(', ')}</div> : null}
+    {e.headlines?.slice(0, 3).map((h) => <div key={h.title} className="muted">· {h.key}: {h.title} ({h.publisher})</div>)}
+    {e.headlines && !e.headlines.length ? <div className="muted">no recent headlines for these stocks</div> : null}
+    {e.same_day?.length ? <div>Same day: {e.same_day.join(', ')}</div> : null}
+  </>
+}
+
 function Detail({ e, past }: { e: CalendarEvent; past: boolean }) {
+  if (e.kind === 'shock') return <Shock e={e} />
   if (isMarket(e)) {
     const when = e.kind === 'bellwether'
       ? (e.session ? `${SESSION[e.session]}${e.berlin_time ? ` (${e.berlin_time} Berlin)` : ''}` : 'time not announced')
@@ -95,6 +107,10 @@ function Track({ e }: { e: CalendarEvent }) {
 }
 
 function Stake({ e, past }: { e: CalendarEvent; past: boolean }) {
+  if (e.kind === 'shock') return <>
+    <span className={tone(e.move_pct)}>{Number(e.swing_eur) >= 0 ? '+' : '−'}{eur(String(Math.abs(Number(e.swing_eur))))}</span>
+    <span className="muted"> on {eur(e.value)}</span>
+  </>
   if (isMarket(e)) return e.themes ? <Themes themes={e.themes} past={past} /> : null
   if (!e.held) return <span className="muted">watchlist</span>
   return <>
@@ -120,7 +136,10 @@ function Events({ rows, today }: { rows: CalendarEvent[]; today: string }) {
             <tr key={`${e.date}-${e.kind}-${e.key}`}>
               <td className="nowrap">{day.date} <span className="isin">{day.when}</span></td>
               <td>{isMarket(e)
-                ? <><strong>{e.name}</strong>{e.kind === 'bellwether' ? <span className="muted"> {e.key}</span> : null}</>
+                ? e.kind === 'shock'
+                  ? <><strong>{themeName(e.key)}</strong> <span className={tone(e.move_pct)}>{pct(e.move_pct, true)}</span>
+                    <div className="muted">normal day ±{pct(e.normal_pct)}</div></>
+                  : <><strong>{e.name}</strong>{e.kind === 'bellwether' ? <span className="muted"> {e.key}</span> : null}</>
                 : <><strong>{e.held ? e.key : e.name}</strong> {e.held && e.name !== e.key ? <span className="muted">{e.name}</span> : null}</>}</td>
               <td className="nowrap">{KIND[e.kind]}</td>
               <td><Detail e={e} past={day.past} /></td>
@@ -168,7 +187,9 @@ export default function Calendar() {
             </p>
             <p className="note">
               <strong>Market events</strong>: 🏦 Fed and ECB rate decisions, 📈 US data (inflation, jobs, GDP) and
-              🔔 reports of bellwether companies that move many other stocks. For each one, <strong>your
+              🔔 reports of bellwether companies that move many other stocks. ⚡ A theme shock is a day when one of
+              your themes moved far more than on a normal day (checked at 19:00 with live prices), with the stocks that
+              moved it, their headlines and Claude's one-line reading of those headlines. For each one, <strong>your
               stake</strong> shows how much your portfolio and each of your themes moved on the last days like it,
               against a normal day, and what that is in euros. When the event day is clearly larger than normal, the
               event matters for that theme. History, not a forecast: it says nothing about the direction.

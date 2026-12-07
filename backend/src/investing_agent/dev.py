@@ -12,7 +12,7 @@ import sqlalchemy as sa
 import uvicorn
 
 from investing_agent.app import create_app
-from investing_agent.config import berlin_now, event_dates_from_env
+from investing_agent.config import berlin_now, event_dates_from_env, explainer_from_env
 from investing_agent.live import FolderBlobs
 from investing_agent.market_yahoo import YahooMarket
 from investing_agent.store import create_schema
@@ -28,7 +28,8 @@ def main() -> None:
     create_schema(engine)
     uvicorn.run(create_app(engine, YahooMarket(), clock=berlin_now,
                            blobs=FolderBlobs(SNAPSHOT_DIR),
-                           event_dates=event_dates_from_env()), host="127.0.0.1", port=8000)
+                           event_dates=event_dates_from_env(),
+                           explainer=explainer_from_env()), host="127.0.0.1", port=8000)
 
 
 if __name__ == "__main__":

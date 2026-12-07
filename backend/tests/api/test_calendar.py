@@ -95,11 +95,11 @@ def test_the_evening_before_a_report_you_get_an_email(
     market.events[MICRON] = [report("2026-11-25T12:00:00", "1.0")]  # not tomorrow
     portfolio.post("/jobs/refresh-market")
     clock.now = datetime(2026, 11, 17, 18, 0)
-    assert portfolio.post("/jobs/briefing").json() == {"reminded": [], "market": []}
+    assert portfolio.post("/jobs/briefing").json() == {"reminded": [], "market": [], "shocks": []}
     assert outbox.sent == []
 
     clock.now = datetime(2026, 11, 18, 18, 0)
-    assert portfolio.post("/jobs/briefing").json() == {"reminded": ["NVDA"], "market": []}
+    assert portfolio.post("/jobs/briefing").json() == {"reminded": ["NVDA"], "market": [], "shocks": []}
 
     sent = outbox.sent[0]
     assert (sent.subject, sent.screen) == ("Earnings tomorrow: NVDA", "calendar")

@@ -391,7 +391,8 @@ def merge(calendar: list[dict[str, Any]], market_rows: list[dict[str, Any]]
 
 def _order(row: dict[str, Any]) -> int:
     """Market events before your own, which come before the watchlist's."""
-    return 0 if row["kind"] in ("central_bank", "us_data", "bellwether") else 1 if row["held"] else 2
+    return 0 if row["kind"] in ("shock", "central_bank", "us_data", "bellwether") else (
+        1 if row["held"] else 2)
 
 
 def _str(value: Decimal | None) -> str | None:

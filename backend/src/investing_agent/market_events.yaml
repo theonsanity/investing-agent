@@ -16,3 +16,7 @@ bellwethers:
 
 # How many past events of the same kind the typical move averages.
 history_events: 8
+
+# Theme shocks, checked at 19:00 with live prices: a theme (or the whole portfolio) whose move
+# today is at least `factor` times its normal daily move and at least `min_pct` percent.
+shocks: { factor: 2.5, min_pct: 3 }

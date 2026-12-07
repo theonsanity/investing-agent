@@ -68,12 +68,12 @@ The file holds only the changes: a sell per stock leaving and a buy per new one,
 All times are Berlin time, Monday to Friday. These are the only emails the app sends.
 
 - **Every 5 minutes, 09:00–22:00:** a live check with Yahoo quotes on the rules prices can break (R1, R2, R5–R8, R12). You get an email as soon as one breaks or gets worse. Each rule and stock emails at most once until it clears. US prices are near real time; some European quotes lag up to about 15 minutes. This check never wakes the database.
-- **19:00, every day:** the briefing: held stocks that report tomorrow, and tomorrow's market events with what is at stake for your portfolio and themes. No email when nothing happens tomorrow.
+- **19:00, every day:** the briefing. First, today's big moves: a theme (or the whole portfolio) that moved at least 2.5 times its normal daily move and at least 3%, with the stocks that moved it, their headlines from the last 36 hours and one line from Claude on the likely reason, written from those headlines only. Then held stocks that report tomorrow, and tomorrow's market events with what is at stake for your portfolio and themes. No email when nothing happened today and nothing happens tomorrow.
 - **22:30:** closing prices, all 12 rules, and an email with anything new and anything that cleared.
 
 Portfolio value and every rule on the screens use the live check's quotes during the day and closing prices after 22:30, so they update without an upload. Only your share counts need a fresh Scalable export, after you trade.
 
-Market event dates come from the Fed's and the ECB's calendar pages and the FRED API (US data release dates). FRED needs a free API key in the SSM parameter `/investing-agent/fred-api-key` (SecureString, eu-central-1); without it, the calendar shows Fed and ECB dates only. Bellwethers and their descriptions are in [backend/src/investing_agent/market_events.yaml](backend/src/investing_agent/market_events.yaml).
+Market event dates come from the Fed's and the ECB's calendar pages and the FRED API (US data release dates). FRED needs a free API key in the SSM parameter `/investing-agent/fred-api-key` (SecureString, eu-central-1); without it, the calendar shows Fed and ECB dates only. Claude runs on Amazon Bedrock (Haiku 4.5, EU inference profile), so it is paid from the AWS account; without Bedrock access the shock still shows, without Claude's line. Bellwethers, their descriptions and the shock limits are in [backend/src/investing_agent/market_events.yaml](backend/src/investing_agent/market_events.yaml).
 
 Scores refresh weekly: the tradable list on Tuesday evening, the whole market on Saturday night (including each stock's distance to the analysts' target, used for the rank), and your holdings' and watchlist's company data and roles on Saturday at 08:00.
 

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import (benchmark, events, inputs, live, macro, opportunities, pretrade,
-                             scalable, scoring, sws_export, tax, universe)
+                             scalable, scoring, shocks, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -90,12 +90,14 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                on_upload: Callable[[], None] | None = None,
                blobs: live.Blobs | None = None,
                venues: universe.Venues | None = None,
-               event_dates: macro.Source | None = None) -> FastAPI:
+               event_dates: macro.Source | None = None,
+               explainer: shocks.Explainer | None = None) -> FastAPI:
     """`source` is where market data comes from; screens read it from Postgres only.
     `on_upload` runs after an import, e.g. to refresh prices and the snapshot in the
     background. `blobs` keeps the live check's snapshot, alert state and latest quotes.
     `venues` lists what is tradable on Scalable, for the screener's universe.
-    `event_dates` gives central-bank and US data release dates for the calendar."""
+    `event_dates` gives central-bank and US data release dates for the calendar.
+    `explainer` (Claude) writes one line on the likely reason for a theme shock."""
     app = FastAPI(title="Investing Agent")
     market = StoredMarket(engine, source)
     store = blobs if blobs is not None else live.MemoryBlobs()
@@ -405,7 +407,9 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                  if not set(i.isins) <= unfetched]
         span = min(max(days, 7), 365)
         found = macro.merge(events.calendar(market, items, today, span),
-                            macro.rows(market, book, macro.stored(engine), today, span))
+                            macro.rows(market, book, macro.stored(engine), today, span)
+                            + shocks.stored(engine, today - timedelta(days=events.PAST_DAYS),
+                                            today))
         return {"today": today.isoformat(), "days": days, "footer": FOOTER, "events": found}
 
     def opportunity_rows() -> list[dict[str, Any]]:
@@ -479,9 +483,29 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         mine = [r for r in found if r["kind"] == "earnings" and r["date"] == tomorrow]
         others = [r for r in found if r["kind"] in ("central_bank", "us_data", "bellwether")
                   and r["date"] == tomorrow]
-        if (email := events.briefing(mine, others, FOOTER)) is not None:
+        moved = shocks.stored(engine, today, today)
+        if (email := events.briefing(mine, others, FOOTER, moved)) is not None:
             mailer.send(email)
-        return {"reminded": [r["key"] for r in mine], "market": [r["key"] for r in others]}
+        return {"reminded": [r["key"] for r in mine], "market": [r["key"] for r in others],
+                "shocks": [r["key"] for r in moved]}
+
+    @app.post("/jobs/shocks")
+    def shocks_job() -> dict[str, Any]:
+        """Weekdays at 19:00: themes that moved far more than normal today, on the live
+        check's latest quotes, with headlines and Claude's line on the likely reason."""
+        now = clock()
+        if now.weekday() >= 5:
+            return {"skipped": "weekend"}
+        book, _ = current_book()
+        quotes = live.latest_quotes(store)
+        if quotes is not None and quotes[0].date() == now.date():
+            prices = quotes[1]
+        else:
+            prices = source.live_prices(sorted({line.isin for p in book.positions
+                                                for line in p.lines}))
+        if not prices:
+            return {"skipped": "no live prices today"}
+        return shocks.run(engine, book, market, prices, now, explainer)
 
     @app.post("/jobs/refresh-macro")
     def refresh_macro() -> dict[str, Any]:
@@ -519,7 +543,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     jobs = {"refresh-market": refresh_market, "match-tickers": match_tickers,
             "evening-check": evening_check, "refresh-calendar": refresh_calendar,
-            "briefing": briefing, "refresh-macro": refresh_macro,
+            "briefing": briefing, "refresh-macro": refresh_macro, "shocks": shocks_job,
             "opportunities": opportunities_job, "live-check": live_check, "snapshot": snapshot_job,
             "update-roles": update_roles, **score_jobs}
     for name in ("match-tickers", "update-roles"):

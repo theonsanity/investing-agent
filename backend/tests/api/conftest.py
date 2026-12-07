@@ -114,6 +114,22 @@ class FakeEventDates:
         return [d for d in self.found.get(kind, []) if d >= since]
 
 
+class FakeExplainer:
+    """Claude's line on a theme shock: records what it was given; `fail` makes it raise."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.fail = False
+
+    def reason(self, theme: str, move_pct: Decimal, movers: Sequence[object],
+               headlines: Sequence[object]) -> str | None:
+        if self.fail:
+            raise RuntimeError("Bedrock unavailable")
+        self.calls.append({"theme": theme, "move_pct": move_pct, "movers": list(movers),
+                           "headlines": list(headlines)})
+        return f"Headlines say {theme} moved on news."
+
+
 class FakeVenues:
     """The ISINs tradable on Scalable's venues, set by each test."""
 
@@ -168,17 +184,23 @@ def event_dates() -> FakeEventDates:
 
 
 @pytest.fixture
+def explainer() -> FakeExplainer:
+    return FakeExplainer()
+
+
+@pytest.fixture
 def blobs() -> MemoryBlobs:
     return MemoryBlobs()
 
 
 @pytest.fixture
 def client(engine: sa.Engine, market: FakeMarket, outbox: Outbox, clock: FakeClock,
-           blobs: MemoryBlobs, venues: FakeVenues, event_dates: FakeEventDates) -> TestClient:
+           blobs: MemoryBlobs, venues: FakeVenues, event_dates: FakeEventDates,
+           explainer: FakeExplainer) -> TestClient:
     metadata.drop_all(engine)
     metadata.create_all(engine)
     return TestClient(create_app(engine, market, outbox, clock, blobs=blobs, venues=venues,
-                                 event_dates=event_dates))
+                                 event_dates=event_dates, explainer=explainer))
 
 
 HEADER = "date;time;status;reference;description;assetType;type;isin;shares;price;amount;fee;tax;currency"

@@ -97,6 +97,13 @@ macro_events = sa.Table(
     sa.Column("day", sa.Date, primary_key=True),
 )
 
+theme_shocks = sa.Table(
+    "theme_shocks", metadata,  # days a theme moved far more than normal, with headlines
+    sa.Column("day", sa.Date, primary_key=True),
+    sa.Column("theme", sa.Text, primary_key=True),  # or "portfolio"
+    sa.Column("data", sa.Text, nullable=False),  # JSON: move, normal, movers, headlines, reason
+)
+
 # Columns added after a table was first created: create_all only creates missing tables.
 _ADDED_COLUMNS = ("ALTER TABLE instruments ADD COLUMN IF NOT EXISTS analyst_discount NUMERIC",)
 

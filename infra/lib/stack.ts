@@ -91,12 +91,16 @@ export class InvestingAgentStack extends Stack {
     // The FRED API key (US data release dates) is an SSM SecureString created by hand, so the
     // key never passes through the stack. AWS's own key (aws/ssm) decrypts it.
     const fredKeyParameter = '/investing-agent/fred-api-key'
+    // Claude on Bedrock writes one line on the likely reason for a theme shock. Haiku 4.5
+    // through the EU cross-region inference profile; paid from this account's AWS credits.
+    const bedrockModel = 'eu.anthropic.claude-haiku-4-5-20251001-v1:0'
     const jobs = backend('Jobs', 'investing_agent.aws.jobs', Duration.minutes(15), {
       ALERT_EMAIL_FROM: props.alertEmail,
       ALERT_EMAIL_TO: props.alertEmail,
       SEC_CONTACT_EMAIL: props.alertEmail, // SEC EDGAR asks for a contact in the User-Agent
       SNAPSHOT_BUCKET: snapshots.bucketName,
       FRED_API_KEY_PARAMETER: fredKeyParameter,
+      BEDROCK_MODEL: bedrockModel,
     })
     // The API starts the jobs in the background after an upload, so new stocks get prices,
     // and rewrites the snapshot when an input changes.
@@ -108,6 +112,14 @@ export class InvestingAgentStack extends Stack {
     jobs.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ssm:GetParameter'],
       resources: [`arn:aws:ssm:${this.region}:${this.account}:parameter${fredKeyParameter}`],
+    }))
+    jobs.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['bedrock:InvokeModel'],
+      resources: [
+        `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${bedrockModel}`,
+        // the EU profile routes to the model in any EU region
+        'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0',
+      ],
     }))
     snapshots.grantReadWrite(jobs)
     snapshots.grantReadWrite(api)
@@ -136,7 +148,7 @@ export class InvestingAgentStack extends Stack {
     // Every evening at 19:00, weekends too (Monday's reports are announced on Sunday): fresh
     // Fed, ECB and US data release dates, then one briefing email about tomorrow: held stocks
     // that report, and market events with what is at stake for your themes.
-    run('Briefing', { ...berlin, minute: '0', hour: '19' }, ['refresh-macro', 'briefing'])
+    run('Briefing', { ...berlin, minute: '0', hour: '19' }, ['refresh-macro', 'shocks', 'briefing'])
     // Scores: the tradable list on a weekday evening (gettex keeps its files for a day, so
     // none exist at weekends), Saturday-night batches of 13 minutes that classify, check market
     // caps and score the whole universe, then fresh fundamentals for holdings and watchlist,

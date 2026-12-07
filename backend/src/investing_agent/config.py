@@ -9,6 +9,8 @@ APP_URL: the web app's address; emails then end with a link straight to the righ
 SEC_CONTACT_EMAIL: SEC EDGAR asks for a contact in the User-Agent; without it, no press releases.
 FRED_API_KEY, or FRED_API_KEY_PARAMETER (an SSM SecureString name): the FRED key for US data
 release dates on the calendar; without it, the calendar has Fed and ECB dates only.
+BEDROCK_MODEL: the Claude model (a Bedrock model or inference-profile id) that writes one line
+on the likely reason for a theme shock; without it, shocks show their headlines only.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import sqlalchemy as sa
 from investing_agent.macro import LiveSource
 from investing_agent.mail import EmailSender, LogSender, SesSender
 from investing_agent.sec import Edgar
+from investing_agent.shocks import BedrockExplainer
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -66,6 +69,12 @@ def fred_key_from_env() -> str | None:
 
 def event_dates_from_env() -> LiveSource:
     return LiveSource(fred_key_from_env)
+
+
+def explainer_from_env() -> BedrockExplainer | None:
+    model = os.environ.get("BEDROCK_MODEL")
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-central-1"
+    return BedrockExplainer(model, region) if model else None
 
 
 def berlin_now() -> datetime:
