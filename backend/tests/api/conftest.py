@@ -108,11 +108,17 @@ class FakeEventDates:
     def __init__(self) -> None:
         self.found: dict[str, list[date]] = {}
         self.failing: set[str] = set()
+        self.readings: dict[tuple[str, date], dict[str, object]] = {}
 
     def dates(self, kind: str, since: date) -> list[date]:
         if kind in self.failing:
             raise RuntimeError(f"{kind} page unavailable")
         return [d for d in self.found.get(kind, []) if d >= since]
+
+    def reading(self, kind: str, as_of: date) -> dict[str, object] | None:
+        """What was known on `as_of`: the latest set reading on or before it."""
+        known = [(d, r) for (k, d), r in self.readings.items() if k == kind and d <= as_of]
+        return max(known, key=lambda x: x[0])[1] if known else None
 
 
 class FakeExplainer:

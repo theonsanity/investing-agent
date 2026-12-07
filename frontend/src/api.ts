@@ -143,20 +143,32 @@ export type CalendarEvent = {
   // earnings
   session?: 'before_open' | 'during' | 'after_close' | null; berlin_time?: string | null
   eps_estimate?: string | null; eps_reported?: string | null; surprise_pct?: string | null
-  move_pct?: string | null; since_pct?: string | null; since_eur?: string | null; typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
+  move_pct?: string | null; since_pct?: string | null; since_eur?: string | null; day_eur?: string | null
+  typical_move_pct?: string | null; typical_of?: number; swing_eur?: string | null
   result?: EarningsResult | null
   // the reports before this one: the last 3, newest first, and how often the estimate was met or beaten
-  track?: { last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number }
+  track?: {
+    last: { date: string; result: EarningsResult; surprise_pct: string; move_pct: string | null }[]; beats: number; of: number
+    // the stock's average report-day move when it met or beat the estimate, and when it missed
+    if_beat: { move_pct: string; of: number } | null; if_miss: { move_pct: string; of: number } | null
+  }
   // dividends
-  amount?: string | null; currency?: string | null
+  amount?: string | null; currency?: string | null; shares?: string | null; total?: string | null
   // market events, and bellwether reports of stocks you hold
   about?: string; themes?: ThemeStake[]
+  // the portfolio's move on the last days like this one, newest first
+  last?: { date: string; move_pct: string; eur: string }[]
+  // central banks and US data: what was known before, and the result after
+  reading?: { before: Reading | null; after: Reading | null } | null
   // a theme shock: a theme that moved far more than on a normal day
   theme?: string; normal_pct?: string; reason?: string | null; same_day?: string[]
   movers?: { key: string; name: string; move_pct: string }[]
   headlines?: { key: string; title: string; publisher: string; published: string }[]
 }
-export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string }
+export type Reading =
+  | { rate: string; low?: string; label: string }
+  | { period: string; items: { label: string; unit: string; value: string; previous: string | null }[] }
+export type Calendar = { today: string; days: number; events: CalendarEvent[]; footer: string; portfolio_eur: string }
 
 export type Heat = 'heating up' | 'building' | 'steady' | 'cooling' | 'collecting'
 export type StorylineStatus = 'active' | 'proposed' | 'stopped'

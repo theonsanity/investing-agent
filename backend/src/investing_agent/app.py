@@ -407,7 +407,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         return names
 
     @app.get("/calendar")
-    def get_calendar(days: int = 90) -> dict[str, Any]:
+    def get_calendar(days: int = 30) -> dict[str, Any]:
         """Earnings reports and dividends of holdings and the watchlist, two weeks back to
         `days` ahead, each with your stake and the stock's typical report-day move."""
         book, _ = current_book()
@@ -419,11 +419,16 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         items = [i for i in events.instruments(book, watched)
                  if not set(i.isins) <= unfetched]
         span = min(max(days, 7), 365)
+        readings = macro.stored_readings(engine, today - timedelta(days=events.PAST_DAYS + 1),
+                                         today + timedelta(days=span))
         found = macro.merge(events.calendar(market, items, today, span),
-                            macro.rows(market, book, macro.stored(engine), today, span)
+                            macro.rows(market, book, macro.stored(engine), today, span,
+                                       readings)
                             + shocks.stored(engine, today - timedelta(days=events.PAST_DAYS),
                                             today))
-        return {"today": today.isoformat(), "days": days, "footer": FOOTER, "events": found}
+        total = sum((p.value for p in book.positions if p.value is not None), Decimal(0))
+        return {"today": today.isoformat(), "days": span, "footer": FOOTER, "events": found,
+                "portfolio_eur": str(round(total, 2))}
 
     def opportunity_rows() -> list[dict[str, Any]]:
         book, _ = current_book()
@@ -492,7 +497,9 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
         tomorrow = (today + timedelta(days=1)).isoformat()
         held = [i for i in events.instruments(book, {}) if i.held]
         found = macro.merge(events.calendar(market, held, today, days=1),
-                            macro.rows(market, book, macro.stored(engine), today, days=1))
+                            macro.rows(market, book, macro.stored(engine), today, days=1,
+                                       readings=macro.stored_readings(engine, today, today
+                                                                      + timedelta(days=1))))
         mine = [r for r in found if r["kind"] == "earnings" and r["date"] == tomorrow]
         others = [r for r in found if r["kind"] in ("central_bank", "us_data", "bellwether")
                   and r["date"] == tomorrow]

@@ -32,6 +32,7 @@ class Instrument:
     value: Decimal | None = None
     weight_pct: Decimal | None = None
     role: str | None = None
+    shares: tuple[tuple[str, Decimal], ...] = ()  # (ISIN, shares) of each held listing
 
 
 def session(when: datetime) -> str | None:
@@ -94,13 +95,22 @@ def track(events: list[EarningsEvent], before: datetime,
     counted = scored[-RATE_OF:]
     return {
         "last": [{"date": e.when.replace(tzinfo=UTC).astimezone(NEW_YORK).date().isoformat(),
-                  "result": _result(e), "surprise_pct": _str(surprise(e)),
+                  "result": outcome(e), "surprise_pct": _str(surprise(e)),
                   "move_pct": _str(report_move(e, closes))}
                  for e in reversed(scored[-TRACK_SHOWN:])],
-        "beats": sum(1 for e in counted if _result(e) != "miss"), "of": len(counted)}
+        "beats": sum(1 for e in counted if outcome(e) != "miss"), "of": len(counted),
+        # How the stock moved on those report days, when it met or beat and when it missed.
+        "if_beat": _average_move([e for e in counted if outcome(e) != "miss"], closes),
+        "if_miss": _average_move([e for e in counted if outcome(e) == "miss"], closes)}
 
 
-def _result(e: EarningsEvent) -> str:
+def _average_move(events: list[EarningsEvent], closes: dict[date, Decimal]
+                  ) -> dict[str, Any] | None:
+    moves = [m for e in events if (m := report_move(e, closes)) is not None]
+    return {"move_pct": _str(sum(moves, Decimal(0)) / len(moves)), "of": len(moves)} if moves else None
+
+
+def outcome(e: EarningsEvent) -> str:
     assert e.eps_reported is not None and e.eps_estimate is not None
     return ("beat" if e.eps_reported > e.eps_estimate else
             "in_line" if e.eps_reported == e.eps_estimate else "miss")
@@ -112,7 +122,7 @@ def instruments(book: Book, watched: dict[str, str]) -> list[Instrument]:
     total = sum((v for v in values.values() if v is not None), Decimal(0))
     found = [Instrument(p.ticker, p.name, tuple(line.isin for line in p.lines), True,
                         p.value, p.value / total * 100 if p.value is not None and total else None,
-                        book.role(p.ticker))
+                        book.role(p.ticker), tuple((line.isin, line.shares) for line in p.lines))
              for p in book.positions]
     held = {isin for i in found for isin in i.isins}
     return found + [Instrument(isin, name, (isin,), False)
@@ -121,7 +131,7 @@ def instruments(book: Book, watched: dict[str, str]) -> list[Instrument]:
 
 
 def calendar(market: MarketData, items: Iterable[Instrument], today: date,
-             days: int = 90) -> list[dict[str, Any]]:
+             days: int = 30) -> list[dict[str, Any]]:
     """Every earnings report and dividend from PAST_DAYS ago to `days` ahead, by date."""
     start, end = today - timedelta(days=PAST_DAYS), today + timedelta(days=days)
     rows: list[dict[str, Any]] = []
@@ -149,22 +159,32 @@ def calendar(market: MarketData, items: Iterable[Instrument], today: date,
                              "eps_estimate": _str(e.eps_estimate),
                              "eps_reported": _str(e.eps_reported),
                              "surprise_pct": _str(surprise(e)),
-                             "result": _result(e) if surprise(e) is not None else None,
+                             "result": outcome(e) if surprise(e) is not None else None,
                              "track": track(events, e.when, closes),
                              "move_pct": _str(report_move(e, closes)) if past else None,
                              "since_pct": _str(since),
                              # What the move since the report did to the position's value.
                              "since_eur": _str(item.value - item.value / (1 + since / 100))
                              if item.value is not None and since is not None else None,
+                             # What the report-day move did to the position (its value then).
+                             "day_eur": _str(item.value / (1 + since / 100) * move / 100)
+                             if item.value is not None and since is not None and past
+                             and (move := report_move(e, closes)) is not None else None,
                              "typical_move_pct": _str(typical), "typical_of": count,
                              "swing_eur": _str(item.value * typical / 100)
                              if item.value is not None and typical is not None else None})
-        dividends = {d.ex_date: d for i in item.isins for d in market.dividends(i)}
-        for d in dividends.values():
+        dividends = {d.ex_date: (i, d) for i in item.isins for d in market.dividends(i)}
+        held = dict(item.shares)
+        for listing, d in dividends.values():
+            shares = held.get(listing)
             for kind, on in (("ex_dividend", d.ex_date), ("dividend_paid", d.pay_date)):
                 if on is not None and start <= on <= end:
                     rows.append({**common, "date": on.isoformat(), "kind": kind,
-                                 "amount": _str(d.amount), "currency": d.currency})
+                                 "amount": _str(d.amount), "currency": d.currency,
+                                 "shares": _str(shares),
+                                 # What you get, before tax, for the shares you hold now.
+                                 "total": _str(d.amount * shares)
+                                 if d.amount is not None and shares else None})
     return sorted(rows, key=lambda r: (r["date"], not r["held"], r["kind"], r["name"].lower()))
 
 
@@ -305,7 +325,27 @@ def _market_event(r: dict[str, Any]) -> list[str]:
         head = r["name"]
     if r.get("berlin_time"):
         head += f", {r['berlin_time']} Berlin"
-    return [head, f"  {r['about']}", *_stakes(r["themes"]), ""]
+    lines = [head, f"  {r['about']}"]
+    if r.get("eps_estimate") is not None:
+        lines.append(f"  EPS expected: {r['eps_estimate']}")
+    if (known := reading_text(r.get("reading"))) is not None:
+        lines.append(f"  {known}")
+    return [*lines, *_stakes(r["themes"]), ""]
+
+
+def reading_text(reading: dict[str, Any] | None) -> str | None:
+    """What is known before the event: the rate now, or the latest value of the data."""
+    if not reading or not reading.get("before"):
+        return None
+    before = reading["before"]
+    if "rate" in before:
+        rate = (f"{before['low']}–{before['rate']}%" if before.get("low") else f"{before['rate']}%")
+        return f"{before['label']} now: {rate}"
+    period = date.fromisoformat(before["period"]).strftime("%b %Y")
+    return f"Last reading ({period}): " + ", ".join(
+        f"{i['label'].lower()} {i['value']} {i['unit']}"
+        + (f" (before: {i['previous']})" if i["previous"] is not None else "")
+        for i in before["items"])
 
 
 def _stakes(themes: list[dict[str, Any]]) -> list[str]:

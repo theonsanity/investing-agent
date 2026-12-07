@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from investing_agent.macro import ecb_decisions, fomc_decisions
+from investing_agent.macro import ecb_decisions, ecb_rates, fomc_decisions
 from investing_agent.market import EarningsEvent
 
 from .conftest import FakeClock, FakeEventDates, FakeMarket, Outbox
@@ -84,7 +84,7 @@ def test_announced_dates_are_replaced_and_past_ones_kept(
     event_dates.found = {"ecb": [date(2026, 9, 10), date(2026, 10, 29)], "cpi": CPI}
     assert portfolio.post("/jobs/refresh-macro").json() == {
         "announced": {"fomc": 0, "ecb": 1, "cpi": 1, "pce": 0, "jobs": 0, "gdp": 0},
-        "failed": {}}
+        "failed": {}, "readings": {"ecb": 1, "cpi": 1}}
 
     # The ECB page drops past meetings and an announced one moves; CPI's source fails.
     event_dates.found["ecb"] = [date(2026, 10, 30)]
@@ -167,3 +167,64 @@ def test_no_email_when_nothing_happens_tomorrow(
     assert portfolio.post("/jobs/briefing").json() == {"reminded": [], "market": [], "shocks": [],
                                                   "storylines": []}
     assert outbox.sent == []
+
+
+ECB_RATES_PAGE = """
+<table><tr><th>Date (with effect from)</th><th>Deposit facility</th></tr>
+<tr> <td class="number"><strong>2026</strong></td> <td class="number">16 Sep.</td>
+<td class="number">2.50</td> <td class="number">2.65</td> <td>-</td> <td>2.90</td> </tr>
+<tr> <td class="number"><strong>2025</strong></td> <td class="number">11 Jun.</td>
+<td class="number">2.00</td> <td class="number">2.15</td> <td>-</td> <td>2.40</td> </tr>
+</table>
+"""
+
+
+def test_the_deposit_rate_comes_from_the_ecb_key_rates_table() -> None:
+    assert ecb_rates(ECB_RATES_PAGE) == [(date(2025, 6, 11), Decimal("2.00")),
+                                         (date(2026, 9, 16), Decimal("2.50"))]
+
+
+def fed(low: str, high: str) -> dict[str, object]:
+    return {"rate": high, "low": low, "label": "Fed funds target"}
+
+
+def cpi_reading(value: str, previous: str, period: str) -> dict[str, object]:
+    return {"period": period, "items": [{"label": "Inflation", "unit": "% y/y",
+                                         "value": value, "previous": previous}]}
+
+
+def test_each_event_shows_what_was_known_before_and_what_it_decided(
+        portfolio: TestClient, event_dates: FakeEventDates, clock: FakeClock) -> None:  # noqa: F811
+    clock.now = datetime(2026, 10, 9, 22, 30)
+    event_dates.found = {"fomc": [date(2026, 10, 1), date(2026, 10, 28)],
+                         "cpi": [date(2026, 10, 14)]}
+    event_dates.readings = {("fomc", date(2026, 9, 1)): fed("4.00", "4.25"),
+                            ("fomc", date(2026, 10, 2)): fed("3.75", "4.00"),
+                            ("cpi", date(2026, 9, 11)): cpi_reading("3.1", "2.9", "2026-08-01")}
+    assert portfolio.post("/jobs/refresh-macro").json()["readings"] == {"fomc": 2, "cpi": 1}
+
+    events = {e["key"] + e["date"]: e for e in portfolio.get("/calendar").json()["events"]}
+    # A past decision: the target before and the day after.
+    assert events["fomc2026-10-01"]["reading"] == {"before": fed("4.00", "4.25"),
+                                                   "after": fed("3.75", "4.00")}
+    # Upcoming: what is known now, the rate and the latest inflation number.
+    assert events["fomc2026-10-28"]["reading"] == {"before": fed("3.75", "4.00"), "after": None}
+    assert events["cpi2026-10-14"]["reading"]["before"]["items"][0]["value"] == "3.1"
+
+    # A complete past reading is not fetched again once the sources have it for sure.
+    clock.now = datetime(2026, 10, 12, 22, 30)
+    event_dates.readings = {}
+    portfolio.post("/jobs/refresh-macro")
+    events = {e["key"] + e["date"]: e for e in portfolio.get("/calendar").json()["events"]}
+    assert events["fomc2026-10-01"]["reading"]["after"] == fed("3.75", "4.00")
+
+
+def test_the_calendar_shows_the_next_30_days_unless_asked(
+        portfolio: TestClient, event_dates: FakeEventDates, clock: FakeClock) -> None:  # noqa: F811
+    clock.now = datetime(2026, 10, 9, 22, 30)
+    event_dates.found = {"fomc": [date(2026, 10, 28), date(2026, 12, 9)]}
+    portfolio.post("/jobs/refresh-macro")
+    calendar = portfolio.get("/calendar").json()
+    assert calendar["days"] == 30
+    assert [e["date"] for e in calendar["events"] if e["key"] == "fomc"] == ["2026-10-28"]
+    assert Decimal(calendar["portfolio_eur"]) > 0
