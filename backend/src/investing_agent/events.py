@@ -219,8 +219,8 @@ def briefing(rows: list[dict[str, Any]], market_rows: list[dict[str, Any]],
         body.append("MARKET EVENTS")
         for r in market_rows:
             body += _market_event(r)
-        if rows:
-            body.append("YOUR EARNINGS")
+    if rows and body:
+        body.append("YOUR EARNINGS")
     for r in rows:
         when = SESSION_WORDS[r["session"]] if r["session"] else "time not announced"
         if r["berlin_time"]:
