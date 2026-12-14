@@ -77,3 +77,60 @@ def test_a_holding_priced_late_is_not_counted_as_a_loss(
                                 row("R2", "2025-03-10", "Buy", MSFT, "10", "100,00")))
 
     assert review_on(client, clock, "2025-06-03")["drawdown"] == "0.0"
+
+
+def trade(ref: str, day: str, kind: str, isin: str, shares: str, price: str, amount: str) -> str:
+    return (f'{day};10:00:00;Executed;"{ref}";"{NAMES[isin]}";Security;{kind};{isin};{shares};'
+            f'{price};{amount};0,00;0,00;EUR')
+
+
+def deposit(ref: str, day: str, amount: str) -> str:
+    return f'{day};09:00:00;Executed;"{ref}";"";Cash;Deposit;;;;{amount};0,00;0,00;EUR'
+
+
+def test_cash_from_a_sale_counts_and_does_not_fall_with_the_market(
+        client: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    # €2,000 into Apple and Microsoft at 100. Apple is sold at 100, then both halve:
+    # only the €1,000 still in Microsoft falls, so the account is 25% below its peak, not 50%.
+    for isin in (APPLE, MSFT):
+        market.set_closes(isin, {"2025-03-03": "100", "2025-04-01": "100", "2025-06-02": "50"})
+    upload(client, scalable_csv(
+        deposit("D1", "2025-03-03", "2.000,00"),
+        trade("R1", "2025-03-03", "Buy", APPLE, "10", "100,00", "-1.000,00"),
+        trade("R2", "2025-03-03", "Buy", MSFT, "10", "100,00", "-1.000,00"),
+        trade("R3", "2025-04-01", "Sell", APPLE, "10", "100,00", "1.000,00")))
+
+    review = review_on(client, clock, "2025-06-03")
+
+    # Portfolio is the stocks alone; the cash only counts in the drawdown.
+    assert (review["total"], review["cash"]) == ("500.00", "1000.00")
+    assert review["drawdown"] == "-25.0"
+
+
+def test_buys_without_their_deposits_in_the_export_are_not_a_loss(
+        client: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    # No deposit rows: the money for each buy came from outside the export, not from losses.
+    market.set_closes(APPLE, {"2025-03-03": "100", "2025-04-01": "110", "2025-06-02": "110"})
+    upload(client, scalable_csv(
+        trade("R1", "2025-03-03", "Buy", APPLE, "10", "100,00", "-1.000,00"),
+        trade("R2", "2025-04-01", "Buy", APPLE, "10", "110,00", "-1.100,00")))
+
+    review = review_on(client, clock, "2025-06-03")
+
+    assert (review["cash"], review["drawdown"]) == ("0.00", "0.0")
+
+
+def test_an_ipo_payment_is_cash_out_but_not_a_loss(
+        client: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    # €1,000 deposited, €100 into Apple, €200 for an IPO whose shares have no price yet: €700
+    # cash left, and paying for the shares is not a fall in value.
+    market.set_closes(APPLE, {"2025-03-03": "100", "2025-04-01": "100", "2025-06-02": "100"})
+    upload(client, scalable_csv(
+        deposit("D1", "2025-03-03", "1.000,00"),
+        trade("R1", "2025-03-03", "Buy", APPLE, "1", "100,00", "-100,00"),
+        '2025-04-01;10:00:00;Executed;"I1";"Anthropic IPO";Security;IPO;XI0010565118;0;0,00;'
+        '-200,00;0,00;0,00;EUR'))
+
+    review = review_on(client, clock, "2025-06-03")
+
+    assert (review["cash"], review["drawdown"]) == ("700.00", "0.0")

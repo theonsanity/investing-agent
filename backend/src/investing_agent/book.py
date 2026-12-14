@@ -138,6 +138,7 @@ class Book:
     proposed: dict[str, Role] = field(default_factory=dict)  # what this week's data points to
     overridden: tuple[str, ...] = ()  # tickers whose role you set by hand
     signals: dict[str, Signal] = field(default_factory=dict)
+    cash: Decimal = Decimal(0)  # broker cash from the export; shown, not in any rule
 
     def role(self, ticker: str) -> Role | None:
         found = self.roles.get(ticker)
@@ -147,6 +148,8 @@ class Book:
 
     @property
     def total(self) -> Decimal:
+        """Shares × price of every priced position; cash is not part of it. Every rule's
+        share is of this."""
         return sum((v for p in self.positions if (v := p.value) is not None), Decimal(0))
 
     def position(self, ticker: str) -> Position | None:
@@ -162,13 +165,13 @@ class Book:
     def repriced(self, prices: Mapping[str, Decimal], priced_at: str) -> Book:
         """The same book at live prices. A drawdown moves with the portfolio's value: no money
         flows during a trading day, so the performance index scales with it."""
-        before = self.total
+        before = self.total + self.cash  # the drawdown is of the account, cash included
         positions = tuple(replace(p, lines=tuple(
             replace(line, price=prices.get(line.isin, line.price)) for line in p.lines))
             for p in self.positions)
         moved = replace(self, positions=positions, priced_at=priced_at)
         if self.drawdown is not None and before > 0:
-            level = (1 + self.drawdown / 100) * moved.total / before
+            level = (1 + self.drawdown / 100) * (moved.total + moved.cash) / before
             moved = replace(moved, drawdown=min((level - 1) * 100, Decimal(0)))
         return moved
 
@@ -302,6 +305,7 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         brake_since=next((r.first_flagged for r in state
                           if r.rule_id == "R12" and r.ticker == PORTFOLIO), None),
         drawdown=risk.drawdown(rows, market, as_of),
+        cash=risk.cash_balance(rows, as_of),
         priced_at=f"closing prices of {as_of.isoformat()}",
         roles=in_force, proposed=proposed, overridden=tuple(overridden),
         signals={p.ticker: signal(latest[p.ticker].discount_pct if p.ticker in latest else None,

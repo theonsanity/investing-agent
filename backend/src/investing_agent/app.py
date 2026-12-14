@@ -290,7 +290,7 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                                                                      key=lambda i: -i[1])]
         return {
             "as_of": book.as_of.isoformat(), "priced_at": book.priced_at,
-            "total": _money(review.total), "drawdown": _percent(book.drawdown),
+            "total": _money(review.total), "cash": _money(book.cash), "drawdown": _percent(book.drawdown),
             "brake_since": review.brake_since.isoformat() if review.brake_since else None,
             "counts": {s: sum(1 for f in review.findings if f.status == s)
                        for s in ("BREACH", "WARN")},

@@ -6,7 +6,8 @@ from datetime import date
 from decimal import Decimal
 
 from investing_agent.market import MarketData
-from investing_agent.scalable import POSITION_TYPES, BrokerRow, without_round_trip_transfers
+from investing_agent.scalable import (FLOW_TYPES, IPO_TYPES, POSITION_TYPES, BrokerRow, cash_change,
+                                      without_round_trip_transfers)
 
 
 def split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]:
@@ -34,16 +35,29 @@ def split_ratios(rows: list[BrokerRow]) -> dict[str, list[tuple[date, Decimal]]]
     return ratios
 
 
+def cash_balance(rows: list[BrokerRow], as_of: date) -> Decimal:
+    """Cash in the broker account on `as_of`, row by row in date order. A row that would take
+    it below zero means money came in that the export doesn't show; the balance stays at zero
+    rather than counting debt, so later sale proceeds still show up as cash."""
+    cash = Decimal(0)
+    for row in rows:
+        if row.on <= as_of:
+            cash = max(cash + cash_change(row), Decimal(0))
+    return cash
+
+
 def drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal | None:
-    """Current % below the peak of a time-weighted performance index, so deposits and
-    new buys don't count as gains.
+    """Current % below the peak of a time-weighted performance index of the whole account,
+    positions plus cash, so deposits and withdrawals don't count as gains or losses, and
+    money kept as cash after a sale doesn't fall with the market.
 
     Prices are split-adjusted, so quantities before a split are scaled by its ratio to
-    keep value = shares × price continuous. Money enters as a flow when bought, when a
-    holding gets its first price, and through ISIN changes; none of these move the index.
+    keep value = shares × price continuous. Money enters as a flow when deposited, when a
+    holding gets its first price (its buy left cash as a flow out), and through ISIN changes
+    and custody transfers; none of these move the index.
     """
-    trades = [r for r in without_round_trip_transfers(rows)
-              if r.on <= as_of and r.type in POSITION_TYPES]
+    rows = [r for r in without_round_trip_transfers(rows) if r.on <= as_of]
+    trades = [r for r in rows if r.type in POSITION_TYPES]
     if not trades:
         return None
     start = trades[0].on
@@ -63,7 +77,8 @@ def drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal 
 
     quantity: dict[str, Decimal] = {}
     last: dict[str, Decimal] = {}
-    pending = iter(trades)
+    cash = Decimal(0)
+    pending = iter(rows)
     upcoming = next(pending, None)
     index = peak = Decimal(1)
     previous_value = Decimal(0)
@@ -76,11 +91,27 @@ def drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal 
         before_actions: dict[str, Decimal] = {}
         while upcoming is not None and upcoming.on <= day:
             row, upcoming = upcoming, next(pending, None)
-            if row.type == "Corporate action":
-                before_actions.setdefault(row.isin, quantity.get(row.isin, Decimal(0)))
-            elif row.isin in priced_before:  # unpriced: valued when its first price arrives
-                flow += row.share_change * row.price
-            quantity[row.isin] = quantity.get(row.isin, Decimal(0)) + row.share_change
+            change = cash_change(row)
+            if row.type in FLOW_TYPES or row.type in IPO_TYPES:
+                # An IPO payment leaves cash for shares not valued yet: their first price
+                # brings the money back in.
+                flow += change
+            elif row.type in POSITION_TYPES:
+                if row.type == "Corporate action":
+                    before_actions.setdefault(row.isin, quantity.get(row.isin, Decimal(0)))
+                elif row.isin not in priced_before:
+                    # Not valued yet: the cash it moves leaves the account's value until its
+                    # first price brings the position in.
+                    flow += change
+                else:
+                    # Shares in at the trade price, cash out: zero for a trade paid from the
+                    # account (fees aside), the value itself for a custody transfer.
+                    flow += row.share_change * row.price + change
+                quantity[row.isin] = quantity.get(row.isin, Decimal(0)) + row.share_change
+            cash += change
+            if cash < 0:  # money the export doesn't show: count it as a deposit
+                flow -= cash
+                cash = Decimal(0)
         # Corporate actions: a split keeps the value (net 0); an ISIN change moves it.
         for isin, before in before_actions.items():
             if isin in priced_before:
@@ -88,8 +119,8 @@ def drawdown(rows: list[BrokerRow], market: MarketData, as_of: date) -> Decimal 
                          - adjusted(isin, before, day, before_splits=True)) * last[isin]
         for isin in set(last) - priced_before:
             flow += adjusted(isin, quantity.get(isin, Decimal(0)), day) * last[isin]
-        value = sum((adjusted(i, q, day) * last[i] for i, q in quantity.items() if i in last),
-                    Decimal(0))
+        value = cash + sum((adjusted(i, q, day) * last[i] for i, q in quantity.items()
+                            if i in last), Decimal(0))
         if previous_value > 0:
             index *= (value - flow) / previous_value
             peak = max(peak, index)
