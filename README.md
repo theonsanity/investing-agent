@@ -9,14 +9,26 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 ## How to use it
 
 1. **Upload your trades.** In the Scalable app, export your broker transactions as CSV, then upload it under **Inputs**. Upload the whole history each time; trades already uploaded are skipped.
-2. **Nothing to map.** Each holding gets its ticker, theme, country and role automatically after an upload and every evening.
-3. **Upload your Simply Wall St exports** on **Inputs** (the holdings CSV of each SWS portfolio, several at once). Rows are matched to your holdings and watchlist by company name; share counts in them are ignored. SWS's fair value then drives the valuation signal (otherwise the analysts' target from Yahoo is used), and Holdings and Scores show SWS's snowflake next to the app's score, with ⚠ when the two disagree. You can still enter SWS numbers and ratings by hand there; a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
-4. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
-5. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
-6. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend), plus a **rank**: the score with up to +2 points for a price well below fair value and −2 above it. **Ideas** lists suggestions and the whole market by score. Each stock also gets a **signal**, Strong Buy, Buy, Hold, Sell or Strong Sell, from its score, its discount to fair value and its trend (a failed quality gate caps it at Hold, a falling trend at Buy). **Scores** also holds the whole market: use the filters to compare your stocks with the best new picks.
-7. **Keep your SWS Watchlist at the best 30, weekly.** When **SWS Watchlist** (and Today) shows ⏰, download the file, import it into the 3️⃣ Watchlist portfolio in SWS (Add transactions → Import file), then press **Done**. See [The SWS Watchlist](#the-sws-watchlist).
-8. **Look ahead on Calendar.** The next 30 days of your earnings reports and dividends, plus market events: Fed and ECB rate decisions, US data (CPI, PCE, jobs, GDP) and reports of bellwether companies (NVIDIA, the hyperscalers, TSMC, ASML, Micron). **What is expected** gives the analysts' EPS estimate with the last 3 reports, or the rate now and the latest data value, with how your portfolio moved on the last events like it. **What it can mean for you** gives an impact level and the euros: the usual report-day move of your position, and the stock's average move when it beat and when it missed; for a market event, how much your portfolio and your most exposed themes usually move. **What happened** (the last two weeks) gives each result (beat or miss, the rate decision, the new data value) and what it did to you in euros, with the biggest effects on top. History, not a forecast.
-9. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
+2. **Enter your cash.** Under **Cash in Scalable** on **Inputs**, type the cash the Scalable app shows (broker and savings account together), and again whenever it changes a lot. See [Portfolio, cash and the peak](#portfolio-cash-and-the-peak).
+3. **Nothing to map.** Each holding gets its ticker, theme, country and role automatically after an upload and every evening.
+4. **Upload your Simply Wall St exports** on **Inputs** (the holdings CSV of each SWS portfolio, several at once). Rows are matched to your holdings and watchlist by company name; share counts in them are ignored. SWS's fair value then drives the valuation signal (otherwise the analysts' target from Yahoo is used), and Holdings and Scores show SWS's snowflake next to the app's score, with ⚠ when the two disagree. You can still enter SWS numbers and ratings by hand there; a rating with a note counts as a written thesis review. Numbers older than 45 days are marked stale.
+5. **Read Today.** Breaches first, then warnings, then allocation against target, exposure, re-tags and stale data.
+6. **Look up a rule.** **Rules** explains each of the 12 rules in plain words with its count of breaches and warnings; click the count to see them on Today, and click a rule ID on Today to read what it means.
+7. **Check scores and ideas.** **Scores** ranks your stocks and watchlist on value, growth, past performance, health and dividends (30 points, with a quality gate and the price trend), plus a **rank**: the score with up to +2 points for a price well below fair value and −2 above it. **Ideas** lists suggestions and the whole market by score. Each stock also gets a **signal**, Strong Buy, Buy, Hold, Sell or Strong Sell, from its score, its discount to fair value and its trend (a failed quality gate caps it at Hold, a falling trend at Buy). **Scores** also holds the whole market: use the filters to compare your stocks with the best new picks.
+8. **Keep your SWS Watchlist at the best 30, weekly.** When **SWS Watchlist** (and Today) shows ⏰, download the file, import it into the 3️⃣ Watchlist portfolio in SWS (Add transactions → Import file), then press **Done**. See [The SWS Watchlist](#the-sws-watchlist).
+9. **Look ahead on Calendar.** The next 30 days of your earnings reports and dividends, plus market events: Fed and ECB rate decisions, US data (CPI, PCE, jobs, GDP) and reports of bellwether companies (NVIDIA, the hyperscalers, TSMC, ASML, Micron). **What is expected** gives the analysts' EPS estimate with the last 3 reports, or the rate now and the latest data value, with how your portfolio moved on the last events like it. **What it can mean for you** gives an impact level and the euros: the usual report-day move of your position, and the stock's average move when it beat and when it missed; for a market event, how much your portfolio and your most exposed themes usually move. **What happened** (the last two weeks) gives each result (beat or miss, the rate decision, the new data value) and what it did to you in euros, with the biggest effects on top. History, not a forecast.
+10. **Check before you trade.** On **Check a trade**, enter "Buy MELI €600" or "Sell PLTR 3 shares" and get PASS, WARN or BLOCK, the rules that fired, and the largest size that would pass.
+
+## Portfolio, cash and the peak
+
+The top of **Today** shows four figures:
+
+- **Portfolio**: your stocks and ETFs, shares × latest price. Cash is not part of it, and every rule's percentage (R1, R2, R5–R7) is of this figure.
+- **Below its peak**: how far the whole account, stocks plus cash, is below its best level. It is time-weighted, so deposits and withdrawals are not gains or losses, and cash kept after a sale does not fall with the market. R12 uses it.
+- **Against the MSCI World ETF**: stocks plus cash, against the same money paid into MSCI World on the same days and taken out when you take money out.
+- **Moved out**: net cash transfers to your other Scalable account, and withdrawals to your bank. Shown for information; no other figure counts them.
+
+The export shows only the broker account, not the savings account, so its cash is an estimate: a move to savings looks like money leaving, and money paid into or out of savings directly doesn't show. The cash you enter on **Inputs** replaces that estimate from the day you enter it. The gap to the estimate counts as money paid in or out, not as a gain or loss, so entering it doesn't change the drawdown or the MSCI gap on that day. After that, sales add to your cash, buys take from it, and transfers between broker and savings account change nothing. An IPO subscription counts as cash out until its shares get a price.
 
 ## The 12 rules
 
@@ -31,7 +43,7 @@ It only advises. It never trades. "Block" means "don't place this trade", but th
 | R9 | No buying a name rated Sell, Strong Sell or Avoid |
 | R10 | Selling within 30 days of buying, or buying back within 30 days of selling out |
 | R11 | A new position starts with ⅓ of its target size; the second third after an earnings report; adding below cost needs fresh SWS numbers |
-| R12 | 15% below the peak: new money only into ETFs and Deep Value until back above −5% |
+| R12 | The account (stocks plus cash) 15% below its peak: new money only into ETFs and Deep Value until back above −5% |
 
 Every threshold lives in [backend/src/investing_agent/rules.yaml](backend/src/investing_agent/rules.yaml).
 
