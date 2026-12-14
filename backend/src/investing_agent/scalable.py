@@ -188,6 +188,21 @@ def readable_names(rows: list[BrokerRow]) -> dict[str, str]:
     return names
 
 
+@dataclass(frozen=True)
+class MovedOut:
+    """Money that left the broker account, shown for information; no figure counts it."""
+    transferred: Decimal  # net of cash transfers out and in (to another Scalable account)
+    withdrawn: Decimal  # withdrawals to the bank
+
+
+def moved_out(rows: list[BrokerRow], as_of: date) -> MovedOut:
+    upto = [r for r in rows if r.on <= as_of]
+    return MovedOut(
+        transferred=-sum((r.amount for r in upto
+                          if r.type in ("Cash Transfer In", "Cash Transfer Out")), Decimal(0)),
+        withdrawn=-sum((r.amount for r in upto if r.type == "Withdrawal"), Decimal(0)))
+
+
 def cash_change(row: BrokerRow) -> Decimal:
     """Effect on the broker account's cash: trades are gross with fee and tax separate,
     income is paid out after tax, cash rows are signed."""

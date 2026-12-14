@@ -134,3 +134,21 @@ def test_an_ipo_payment_is_cash_out_but_not_a_loss(
     review = review_on(client, clock, "2025-06-03")
 
     assert (review["cash"], review["drawdown"]) == ("700.00", "0.0")
+
+
+def test_money_moved_out_is_shown_but_not_counted(
+        client: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    market.set_closes(APPLE, {"2025-03-03": "100", "2025-06-02": "100"})
+    upload(client, scalable_csv(
+        deposit("D1", "2025-03-03", "1.000,00"),
+        trade("R1", "2025-03-03", "Buy", APPLE, "1", "100,00", "-100,00"),
+        '2025-04-01;10:00:00;Executed;"T1";"Internal Transfer";Cash;Cash Transfer Out;;;;'
+        '-500,00;0,00;0,00;EUR',
+        '2025-04-02;10:00:00;Executed;"T2";"Internal Transfer";Cash;Cash Transfer In;;;;'
+        '200,00;0,00;0,00;EUR',
+        '2025-04-03;10:00:00;Executed;"W1";"";Cash;Withdrawal;;;;-100,00;0,00;0,00;EUR'))
+
+    review = review_on(client, clock, "2025-06-03")
+
+    assert review["moved_out"] == {"transferred": "300.00", "withdrawn": "100.00"}
+    assert review["cash"] == "500.00"

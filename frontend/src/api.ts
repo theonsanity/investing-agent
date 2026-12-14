@@ -41,7 +41,7 @@ export type ReviewPosition = {
 } & SecondOpinion
 export type Share = { name: string; pct: string }
 export type Review = {
-  as_of: string; priced_at: string | null; total: string; cash: string; drawdown: string | null; brake_since: string | null
+  as_of: string; priced_at: string | null; total: string; cash: string; moved_out: { transferred: string; withdrawn: string }; drawdown: string | null; brake_since: string | null
   counts: { BREACH: number; WARN: number }; findings: Finding[]; positions: ReviewPosition[]
   allocation: {
     role: string; label: string; value: string; pct: string

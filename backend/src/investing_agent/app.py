@@ -327,8 +327,11 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
 
     @app.get("/review")
     def get_review() -> dict[str, Any]:
-        book, _ = current_book()
-        return review_json(evaluate(book))
+        book, rows = current_book()
+        moved = scalable.moved_out(rows, book.as_of)
+        return {**review_json(evaluate(book)),
+                "moved_out": {"transferred": _money(moved.transferred),
+                              "withdrawn": _money(moved.withdrawn)}}
 
     @app.post("/check")
     def check_trade(trade: TradeRequest) -> dict[str, Any]:

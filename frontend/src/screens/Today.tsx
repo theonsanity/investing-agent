@@ -180,6 +180,15 @@ function Body({ data }: { data: Review }) {
                 <span className="sub">stocks plus cash, against the same deposits on the same days</span>
               </dd>
             </div>
+            <div>
+              <dt>Moved out</dt>
+              <dd className="muted">
+                {eur(data.moved_out.transferred)}
+                <span className="sub">
+                  {`net to your other Scalable account, plus ${eur(data.moved_out.withdrawn)} withdrawn to your bank; not counted above`}
+                </span>
+              </dd>
+            </div>
           </dl>
           <p className="note">Prices: {data.priced_at ?? 'none yet'}.</p>
         </aside>
