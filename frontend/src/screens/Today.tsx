@@ -172,7 +172,7 @@ function Body({ data }: { data: Review }) {
         <aside className="figures">
           <dl>
             <div><dt>Portfolio</dt><dd>{eur(data.total)}<span className="sub">stocks and ETFs, shares × latest price</span></dd></div>
-            <div><dt>Below its peak</dt><dd className={tone(data.drawdown)}>{pct(data.drawdown)}<span className="sub">{`stocks plus ${eur(data.cash)} cash; deposits don't count; brake at −15%`}</span></dd></div>
+            <div><dt>Below its peak</dt><dd className={tone(data.drawdown)}>{pct(data.drawdown)}<span className="sub">{`stocks plus ${eur(data.cash)} cash (${data.cash_entered ? `entered ${data.cash_entered.on}, plus trades since` : 'estimated from the export'}); deposits don't count; brake at −15%`}</span></dd></div>
             <div>
               <dt>Against the MSCI World ETF</dt>
               <dd className={gap == null ? 'muted' : gap < 0 ? 'neg' : 'pos'}>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, RATINGS, type ImportResult, type Inputs as InputsData, type Settings, type SwsExportResult } from '../api'
+import { api, RATINGS, type CashEntered, type ImportResult, type Inputs as InputsData, type Settings, type SwsExportResult } from '../api'
 import { State } from '../State'
 import { useLoad } from '../useLoad'
 
@@ -227,6 +227,25 @@ function Ratings({ data, reload }: { data: InputsData; reload: () => void }) {
   )
 }
 
+function CashForm({ initial }: { initial: CashEntered | null }) {
+  const [amount, setAmount] = useState(initial?.amount ?? '')
+  const [saved, setSaved] = useState(initial)
+  const action = useAction()
+  return (
+    <form className="form-row" onSubmit={(e) => {
+      e.preventDefault()
+      action.run(async () => { const result = await api.saveCash(amount.replace(',', '.')); setSaved(result); setAmount(result.amount) })
+    }}>
+      <label className="field">Cash in Scalable today (€)
+        <input inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </label>
+      <button className="button" disabled={action.busy}>Save</button>
+      <span className="note">{saved ? `Last entered on ${saved.on}.` : 'Not entered yet: the cash is estimated from the export.'}</span>
+      {action.message}
+    </form>
+  )
+}
+
 function SettingsForm({ initial }: { initial: Settings }) {
   const [form, setForm] = useState(initial)
   const action = useAction()
@@ -256,9 +275,19 @@ function Thresholds({ data }: { data: InputsData }) {
 export default function Inputs() {
   const inputs = useLoad(api.inputs)
   const settings = useLoad(api.settings)
+  const cash = useLoad(api.cash)
   return (
     <>
       <Upload onDone={inputs.reload} />
+      <section>
+        <div className="section-head"><h2>Cash in Scalable</h2></div>
+        <p className="note">
+          The cash the Scalable app shows, broker and savings account together. The export can't show the savings
+          account, so enter it here whenever it changes. Below its peak and Against the MSCI World ETF use it;
+          Portfolio and the rules don't.
+        </p>
+        <State of={cash} what="your cash">{(data) => <CashForm initial={data.entered} />}</State>
+      </section>
       <State of={inputs} what="your inputs">
         {(data) => (
           <>

@@ -188,7 +188,8 @@ def from_json(data: bytes) -> Book:
 
 
 def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
-         as_of: date, limits: Thresholds | None = None) -> Book:
+         as_of: date, limits: Thresholds | None = None,
+         cash: risk.CashAnchor | None = None) -> Book:
     limits = limits or thresholds()
     with engine.connect() as db:
         mapped: dict[str, str] = {r.isin: r.ticker
@@ -304,8 +305,8 @@ def load(engine: sa.Engine, market: MarketData, rows: list[scalable.BrokerRow],
         review_due={r.ticker: r.review_due for r in state if r.rule_id == "R8" and r.review_due},
         brake_since=next((r.first_flagged for r in state
                           if r.rule_id == "R12" and r.ticker == PORTFOLIO), None),
-        drawdown=risk.drawdown(rows, market, as_of),
-        cash=risk.cash_balance(rows, as_of),
+        drawdown=risk.drawdown(rows, market, as_of, cash),
+        cash=risk.cash_balance(rows, as_of, cash),
         priced_at=f"closing prices of {as_of.isoformat()}",
         roles=in_force, proposed=proposed, overridden=tuple(overridden),
         signals={p.ticker: signal(latest[p.ticker].discount_pct if p.ticker in latest else None,

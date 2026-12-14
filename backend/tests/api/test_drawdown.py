@@ -152,3 +152,38 @@ def test_money_moved_out_is_shown_but_not_counted(
 
     assert review["moved_out"] == {"transferred": "300.00", "withdrawn": "100.00"}
     assert review["cash"] == "500.00"
+
+
+def transfer(ref: str, day: str, amount: str) -> str:
+    kind = "Cash Transfer Out" if amount.startswith("-") else "Cash Transfer In"
+    return (f'{day};10:00:00;Executed;"{ref}";"Internal Transfer";Cash;{kind};;;;{amount};'
+            '0,00;0,00;EUR')
+
+
+def test_entered_cash_replaces_the_estimate_and_is_not_a_gain(
+        client: TestClient, market: FakeMarket, clock: FakeClock) -> None:
+    # The export shows €900 cash, €500 of it moved to savings. You enter €700 on 1 April:
+    # the €300 the export can't see is new money, not performance, so all stays flat.
+    market.set_closes(APPLE, {"2025-03-03": "100", "2025-04-01": "100", "2025-04-02": "100",
+                              "2025-06-02": "100"})
+    market.set_closes(WORLD, {"2025-03-03": "100", "2025-04-01": "100", "2025-06-02": "100"})
+    upload(client, scalable_csv(
+        deposit("D1", "2025-03-03", "1.000,00"),
+        trade("R1", "2025-03-03", "Buy", APPLE, "1", "100,00", "-100,00"),
+        transfer("T1", "2025-03-10", "-500,00")))
+    clock.now = datetime.fromisoformat("2025-04-01T18:00")
+    assert client.get("/cash").json() == {"entered": None}
+    assert client.put("/cash", json={"amount": "700"}).json() == {"amount": "700.00",
+                                                                  "on": "2025-04-01"}
+    # After entering it: a sale adds cash; moving money to savings changes nothing.
+    upload(client, scalable_csv(
+        trade("R2", "2025-04-02", "Sell", APPLE, "1", "100,00", "100,00"),
+        transfer("T2", "2025-04-03", "-100,00")))
+
+    review = review_on(client, clock, "2025-06-03")
+    performance = client.get("/performance").json()
+
+    assert (review["cash"], review["drawdown"]) == ("800.00", "0.0")
+    assert review["cash_entered"] == {"amount": "700.00", "on": "2025-04-01"}
+    # Same money in MSCI World at a flat price: no gap.
+    assert (performance["value"], performance["benchmark"]["value"]) == ("800.00", "800.00")

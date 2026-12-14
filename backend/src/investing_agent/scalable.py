@@ -61,6 +61,8 @@ KNOWN_TYPES = (*POSITION_TYPES, *CASH_TYPES, *INCOME_TYPES, *IPO_TYPES)
 # Money entering or leaving the broker account. The 2026 cash transfers move money to and
 # from another account (they don't net to zero), so they count like deposits/withdrawals.
 FLOW_TYPES = ("Deposit", "Withdrawal", "Cash Transfer In", "Cash Transfer Out")
+# Moves between the broker account and the Scalable savings account.
+TRANSFER_TYPES = ("Cash Transfer In", "Cash Transfer Out")
 
 
 def _number(text: str) -> Decimal:

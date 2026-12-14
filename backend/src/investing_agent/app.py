@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert
 
 from investing_agent import (benchmark, events, inputs, live, macro, opportunities, pretrade,
-                             scalable, scoring, shocks, storylines, sws_export, tax, universe)
+                             risk, scalable, scoring, shocks, storylines, sws_export, tax, universe)
 from investing_agent import book as books
 from investing_agent.roles import LABELS
 from investing_agent.mail import Email, EmailSender, LogSender
@@ -57,6 +57,10 @@ class StorylineChange(BaseModel):
     query: str | None = Field(default=None, min_length=2, max_length=80)
     impacts: dict[str, Literal["up", "down"]] | None = None
     status: Literal["active", "proposed", "stopped"] | None = None
+
+
+class CashEntry(BaseModel):
+    amount: Decimal = Field(ge=0)  # EUR the Scalable app shows as cash, savings included
 
 
 class RoleChoice(BaseModel):
@@ -126,12 +130,22 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
             stored = {key: value for key, value in db.execute(sa.select(settings.c.key, settings.c.value))}
         return Settings.model_validate({k: v for k, v in stored.items() if k in Settings.model_fields})
 
+    def cash_anchor() -> risk.CashAnchor | None:
+        """The cash you last entered by hand, or None to estimate it from the export."""
+        with engine.connect() as db:
+            stored = dict(db.execute(sa.select(settings.c.key, settings.c.value)
+                                     .where(settings.c.key.in_(("cash_amount", "cash_on")))).all())
+        if "cash_amount" not in stored or "cash_on" not in stored:
+            return None
+        return risk.CashAnchor(date.fromisoformat(stored["cash_on"]),
+                               Decimal(stored["cash_amount"]))
+
     def current_book() -> tuple[books.Book, list[scalable.BrokerRow]]:
         """The book at the latest prices: today's live quotes (from the 5-minute live check)
         for anything without a close yet today, otherwise the last close."""
         rows = load_rows()
         today = clock().date()
-        book = books.load(engine, market, rows, today)
+        book = books.load(engine, market, rows, today, cash=cash_anchor())
         quotes = live.latest_quotes(store)
         if quotes is not None and quotes[0].date() == today:
             at, prices = quotes
@@ -222,6 +236,23 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
                            .on_conflict_do_update(index_elements=["key"],
                                                   set_={"value": str(value)}))
         return updated
+
+    @app.get("/cash")
+    def get_cash() -> dict[str, dict[str, str] | None]:
+        entered = cash_anchor()
+        return {"entered": None if entered is None else {
+            "amount": _money(entered.amount) or "0.00", "on": entered.on.isoformat()}}
+
+    @app.put("/cash")
+    def put_cash(entry: CashEntry) -> dict[str, str]:
+        """The cash the Scalable app shows today; it replaces the export's estimate."""
+        today = clock().date().isoformat()
+        with engine.begin() as db:
+            for key, value in (("cash_amount", str(entry.amount)), ("cash_on", today)):
+                db.execute(insert(settings).values(key=key, value=value)
+                           .on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+        snapshot_quietly()
+        return {"amount": _money(entry.amount) or "0.00", "on": today}
 
     @app.get("/tax/{year}/sales")
     def tax_sales(year: int) -> list[dict[str, str]]:
@@ -329,7 +360,10 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     def get_review() -> dict[str, Any]:
         book, rows = current_book()
         moved = scalable.moved_out(rows, book.as_of)
+        entered = cash_anchor()
         return {**review_json(evaluate(book)),
+                "cash_entered": None if entered is None else {
+                    "amount": _money(entered.amount), "on": entered.on.isoformat()},
                 "moved_out": {"transferred": _money(moved.transferred),
                               "withdrawn": _money(moved.withdrawn)}}
 
@@ -371,7 +405,8 @@ def create_app(engine: sa.Engine, source: MarketData, mailer: EmailSender = LogS
     @app.get("/performance")
     def get_performance(as_of: date | None = None) -> dict[str, Any]:
         isin = load_settings().benchmark_isin
-        result = benchmark.performance(load_rows(), market, isin, as_of or clock().date())
+        result = benchmark.performance(load_rows(), market, isin, as_of or clock().date(),
+                                       cash_anchor())
         return {"contributions": _money(result.contributions),
                 "value": _money(result.securities + result.cash),
                 "benchmark": {"isin": isin, "value": _money(result.benchmark)}}
