@@ -55,10 +55,14 @@ COLUMNS = {"date", "time", "status", "reference", "description", "assetType", "t
 POSITION_TYPES = ("Buy", "Sell", "Security transfer", "Corporate action")
 CASH_TYPES = ("Deposit", "Withdrawal", "Fee", "Taxes", "Cash Transfer In", "Cash Transfer Out")
 INCOME_TYPES = ("Distribution", "Interest")
-KNOWN_TYPES = (*POSITION_TYPES, *CASH_TYPES, *INCOME_TYPES)
+# Cash paid for an IPO subscription; the shares arrive later as corporate action rows.
+IPO_TYPES = ("IPO",)
+KNOWN_TYPES = (*POSITION_TYPES, *CASH_TYPES, *INCOME_TYPES, *IPO_TYPES)
 # Money entering or leaving the broker account. The 2026 cash transfers move money to and
 # from another account (they don't net to zero), so they count like deposits/withdrawals.
 FLOW_TYPES = ("Deposit", "Withdrawal", "Cash Transfer In", "Cash Transfer Out")
+# Moves between the broker account and the Scalable savings account.
+TRANSFER_TYPES = ("Cash Transfer In", "Cash Transfer Out")
 
 
 def _number(text: str) -> Decimal:
@@ -186,6 +190,21 @@ def readable_names(rows: list[BrokerRow]) -> dict[str, str]:
     return names
 
 
+@dataclass(frozen=True)
+class MovedOut:
+    """Money that left the broker account, shown for information; no figure counts it."""
+    transferred: Decimal  # net of cash transfers out and in (to another Scalable account)
+    withdrawn: Decimal  # withdrawals to the bank
+
+
+def moved_out(rows: list[BrokerRow], as_of: date) -> MovedOut:
+    upto = [r for r in rows if r.on <= as_of]
+    return MovedOut(
+        transferred=-sum((r.amount for r in upto
+                          if r.type in ("Cash Transfer In", "Cash Transfer Out")), Decimal(0)),
+        withdrawn=-sum((r.amount for r in upto if r.type == "Withdrawal"), Decimal(0)))
+
+
 def cash_change(row: BrokerRow) -> Decimal:
     """Effect on the broker account's cash: trades are gross with fee and tax separate,
     income is paid out after tax, cash rows are signed."""
@@ -193,6 +212,6 @@ def cash_change(row: BrokerRow) -> Decimal:
         return row.amount - row.fee
     if row.type == "Sell":
         return row.amount - row.fee - row.tax
-    if row.type in (*CASH_TYPES, *INCOME_TYPES):
+    if row.type in (*CASH_TYPES, *INCOME_TYPES, *IPO_TYPES):
         return row.amount
     return Decimal(0)

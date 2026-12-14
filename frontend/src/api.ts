@@ -41,7 +41,7 @@ export type ReviewPosition = {
 } & SecondOpinion
 export type Share = { name: string; pct: string }
 export type Review = {
-  as_of: string; priced_at: string | null; total: string; drawdown: string | null; brake_since: string | null
+  as_of: string; priced_at: string | null; total: string; cash: string; cash_entered: CashEntered | null; moved_out: { transferred: string; withdrawn: string }; drawdown: string | null; brake_since: string | null
   counts: { BREACH: number; WARN: number }; findings: Finding[]; positions: ReviewPosition[]
   allocation: {
     role: string; label: string; value: string; pct: string
@@ -79,6 +79,7 @@ export type SeedResult = {
 export type Performance = { contributions: string; value: string; benchmark: { isin: string; value: string | null } }
 export type UploadStatus = { last_upload: string | null; stale: boolean }
 export type Settings = { sparerpauschbetrag: string; benchmark_isin: string }
+export type CashEntered = { amount: string; on: string }
 export type ImportResult = {
   new: number; duplicates: number; ignored: number
   rejected: { line: number; reason: string }[]; unknown_types: Record<string, number>
@@ -269,6 +270,8 @@ export const api = {
     request<{ stored: number }>(`/inputs/sws/csv?pulled_on=${pulledOn}`, file(f)),
   setRating: (ticker: string, rating: string, note: string) =>
     request<unknown>(`/inputs/ratings/${at(ticker)}`, json('PUT', { rating, note })),
+  cash: () => request<{ entered: CashEntered | null }>('/cash'),
+  saveCash: (amount: string) => request<CashEntered>('/cash', json('PUT', { amount })),
   settings: () => request<Settings>('/settings'),
   saveSettings: (s: Settings) => request<Settings>('/settings', json('PUT', s)),
   upload: async (f: File) => {
